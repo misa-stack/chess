@@ -13,66 +13,45 @@
 #include <atomic>
 #include <thread>
 #include <cmath>
+#include <mutex>
+#include <condition_variable>
+#include <memory>
+#include <numeric>
 
-static const int TRANSPOZICNI_VELIKOST = 1 << 17;
-static const int TRANSPOZICNI_MASKA = TRANSPOZICNI_VELIKOST - 1;
+static const int HODNOTA_MATU = 99999;
+static const int HRANICE_MATU = 90000;
 
-HodnotyFigurek HodnotyFigurek::vychozi()
+// V tabulce je vzdalenost matu od teto pozice, ve vyhledavani od korene.
+static int hodnotaDoTabulky(int hodnota, int vzdalenost)
 {
-    HodnotyFigurek h;
-
-    h.pesakMG = 10.0;   h.pesakEG = 13.0;
-    h.kunMG = 32.0;     h.kunEG = 28.0;
-    h.strelecMG = 33.0; h.strelecEG = 35.0;
-    h.vezMG = 50.0;     h.vezEG = 55.0;
-    h.damaMG = 90.0;    h.damaEG = 95.0;
-    h.kralMG = 900.0;   h.kralEG = 900.0;
-    return h;
+    if (hodnota >= HRANICE_MATU) return hodnota + vzdalenost;
+    if (hodnota <= -HRANICE_MATU) return hodnota - vzdalenost;
+    return hodnota;
 }
 
-double HodnotyFigurek::materialMG(int typ) const
+static int hodnotaZTabulky(int hodnota, int vzdalenost)
+{
+    if (hodnota >= HRANICE_MATU) return hodnota - vzdalenost;
+    if (hodnota <= -HRANICE_MATU) return hodnota + vzdalenost;
+    return hodnota;
+}
+
+static Figurka* vytvorPromoci(int typ, int barva, bool nactiGrafiku)
 {
     switch (typ) {
-        case 0: return pesakMG;
-        case 1: return vezMG;
-        case 2: return kunMG;
-        case 3: return strelecMG;
-        case 4: return damaMG;
-        case 5: return kralMG;
-        default: return 0.0;
+        case 1: return new Vez(barva, nactiGrafiku);
+        case 2: return new Kun(barva, nactiGrafiku);
+        case 3: return new Strelec(barva, nactiGrafiku);
+        default: return new Kralovna(barva, nactiGrafiku);
     }
 }
 
-double HodnotyFigurek::material(int typ, double faze) const
+Sachovnice::Sachovnice(bool nactiGrafiku)
 {
-    double mg = materialMG(typ);
-    double eg;
-    switch (typ) {
-        case 0: eg = pesakEG; break;
-        case 1: eg = vezEG; break;
-        case 2: eg = kunEG; break;
-        case 3: eg = strelecEG; break;
-        case 4: eg = damaEG; break;
-        case 5: eg = kralEG; break;
-        default: eg = 0.0; break;
-    }
-    if (faze < 0.0) faze = 0.0;
-    if (faze > 1.0) faze = 1.0;
-    return mg * faze + eg * (1.0 - faze);
-}
-
-static Figurka* vytvorPromoci(int typ, int barva)
-{
-    switch (typ) {
-        case 1: return new Vez(barva);
-        case 2: return new Kun(barva);
-        case 3: return new Strelec(barva);
-        default: return new Kralovna(barva);
-    }
-}
-
-Sachovnice::Sachovnice()
-{
+    tabulka.reset(new TranspozicniTabulka());
+    grafikaFigurek = nactiGrafiku;
+    hodnota = 0;
+    hraju = true;
     rozmery_sachovnice = 800;
     ctverecky = 8;
     strana_ctverecku = rozmery_sachovnice / ctverecky;
@@ -84,7 +63,6 @@ Sachovnice::Sachovnice()
     vybranaPromoce = 4;
     konecHledani = std::chrono::steady_clock::time_point::max();
     vyprselCas = false;
-    hodnoty = HodnotyFigurek::vychozi();
 
     for (int r = 0; r < 8; r++)
         for (int c = 0; c < 8; c++)
@@ -93,16 +71,12 @@ Sachovnice::Sachovnice()
     initZorbistTable();
     reset();
 
-    pole = new Hashtable[TRANSPOZICNI_VELIKOST];
-    if(!pole)
-    {
-        printf("error");
-    }
-    memset(pole, 0, TRANSPOZICNI_VELIKOST * sizeof(Hashtable));
 
-    ramecek.nacti("ramecek.png");
-    Sach_Alert.nacti("sach.png");
-    Sach_Mat_Alert.nacti("sachmat.png");
+    if (grafikaFigurek) {
+        ramecek.nacti("ramecek.png");
+        Sach_Alert.nacti("sach.png");
+        Sach_Mat_Alert.nacti("sachmat.png");
+    }
     ramecekx = -1;
     rameceky = -1;
 
@@ -120,8 +94,8 @@ Sachovnice::~Sachovnice()
         Tah t = tahZpet.back();
         tahZpet.pop_back();
         delete t.vyhozena;
+        if (t.promoce) delete t.promoce2;
     }
-    delete[] pole;
 }
 
 Figurka* Sachovnice::kopieFigurky(const Figurka* f, bool nactiGrafiku) const
@@ -136,22 +110,19 @@ Figurka* Sachovnice::kopieFigurky(const Figurka* f, bool nactiGrafiku) const
         case 4: kopie = new Kralovna(f->barva, nactiGrafiku); break;
         case 5: kopie = new Kral(f->barva, nactiGrafiku); break;
     }
-    if (kopie) kopie->tah = f->tah;
+    if (kopie) {
+        kopie->tah = f->tah;
+        kopie->hodnota = f->hodnota;
+        kopie->hodnotaKoncovka = f->hodnotaKoncovka;
+    }
     return kopie;
-}
-
-void Sachovnice::synchronizujHodnotyFigurek()
-{
-    for (int r = 0; r < 8; ++r)
-        for (int c = 0; c < 8; ++c) {
-            Figurka* f = pozice[r][c];
-            if (f) f->hodnota = hodnoty.materialMG(f->kdoJsi() % 6);
-        }
 }
 
 Sachovnice::Sachovnice(const Sachovnice& zdroj, bool jenHledani)
 {
-    (void)jenHledani;
+    tabulka = zdroj.tabulka;
+    nastaveni = zdroj.nastaveni;
+    grafikaFigurek = !jenHledani && zdroj.grafikaFigurek;
     rozmery_sachovnice = zdroj.rozmery_sachovnice;
     ctverecky = zdroj.ctverecky;
     strana_ctverecku = zdroj.strana_ctverecku;
@@ -164,7 +135,6 @@ Sachovnice::Sachovnice(const Sachovnice& zdroj, bool jenHledani)
     enPassantY = zdroj.enPassantY;
     polotahyBezBrani = zdroj.polotahyBezBrani;
     historieHash = zdroj.historieHash;
-    hodnoty = zdroj.hodnoty;
     konecHledani = std::chrono::steady_clock::time_point::max();
     vyprselCas = false;
     memcpy(table, zdroj.table, sizeof(table));
@@ -176,8 +146,6 @@ Sachovnice::Sachovnice(const Sachovnice& zdroj, bool jenHledani)
             pozice[r][c] = kopieFigurky(zdroj.pozice[r][c], false);
             mozneTah[r][c] = false;
         }
-    pole = new Hashtable[TRANSPOZICNI_VELIKOST];
-    memset(pole, 0, TRANSPOZICNI_VELIKOST * sizeof(Hashtable));
     genHashForWholeTable();
 }
 
@@ -200,24 +168,9 @@ void Sachovnice::initZorbistTable()
         enPassantHash[i] = cislogenerator();
 }
 
-bool Sachovnice::jeMat(int barvaKrale) {
-    if (!jeSach(barvaKrale)) return false;
-
-    for (int r = 0; r < 8; r++) {
-        for (int c = 0; c < 8; c++) {
-            if (pozice[r][c] && pozice[r][c]->barva == barvaKrale) {
-                for (int y = 0; y < 8; y++) {
-                    for (int x = 0; x < 8; x++) {
-                        if (pozice[r][c]->validniTah(r, c, y, x, this) &&
-			    pozice[r][c]->validniTahSach(r, c, y, x, this) && jeSach(barvaKrale)) {
-                            return false;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return true;
+bool Sachovnice::jeMat(int barvaKrale)
+{
+    return jeSach(barvaKrale) && generujTahy(barvaKrale).empty();
 }
 
 bool Sachovnice::jeFigurka(int y, int x)
@@ -256,6 +209,9 @@ void Sachovnice::prank()
 
 void Sachovnice::reset()
 {
+    tabulka->vymaz();
+    memset(killer, 0, sizeof(killer));
+    memset(historieTahu, 0, sizeof(historieTahu));
     for (int r = 0; r < 8; r++)
     {
         for (int c = 0; c < 8; c++)
@@ -269,14 +225,14 @@ void Sachovnice::reset()
             int barvafigurky = (r < 2) ? CERNAF : BILAF;
 
             if (r == 1 || r == 6)
-                pozice[r][c] = new Pesak(barvafigurky);
+                pozice[r][c] = new Pesak(barvafigurky, grafikaFigurek);
             else if (r == 0 || r == 7)
             {
-                if (c == 0 || c == 7) pozice[r][c] = new Vez(barvafigurky);
-                else if (c == 1 || c == 6) pozice[r][c] = new Kun(barvafigurky);
-                else if (c == 2 || c == 5) pozice[r][c] = new Strelec(barvafigurky);
-                else if (c == 3) pozice[r][c] = new Kralovna(barvafigurky);
-                else if (c == 4) pozice[r][c] = new Kral(barvafigurky);
+                if (c == 0 || c == 7) pozice[r][c] = new Vez(barvafigurky, grafikaFigurek);
+                else if (c == 1 || c == 6) pozice[r][c] = new Kun(barvafigurky, grafikaFigurek);
+                else if (c == 2 || c == 5) pozice[r][c] = new Strelec(barvafigurky, grafikaFigurek);
+                else if (c == 3) pozice[r][c] = new Kralovna(barvafigurky, grafikaFigurek);
+                else if (c == 4) pozice[r][c] = new Kral(barvafigurky, grafikaFigurek);
             }
         }
     }
@@ -284,6 +240,7 @@ void Sachovnice::reset()
     {
 	    Tah t = tahZpet.back();
 	    if(t.vyhozena) delete t.vyhozena;
+        if (t.promoce) delete t.promoce2;
 	    tahZpet.pop_back();
     }
 
@@ -296,7 +253,6 @@ void Sachovnice::reset()
     hash = 0;
     genHashForWholeTable();
     historieHash.push_back(hash);
-    synchronizujHodnotyFigurek();
 
     for (int r = 0; r < 8; r++)
         for (int c = 0; c < 8; c++)
@@ -319,7 +275,7 @@ void Sachovnice::genHashForWholeTable()
     }
     if(barvicka == CERNAF) hash ^= blackToMove;
     hash ^= castleRights[pravaRosady()];
-    int enPassantIndex = (enPassantX >= 0 && enPassantY >= 0) ? enPassantY * 8 + enPassantX : 64;
+    int enPassantIndex = indexEnPassant();
     hash ^= enPassantHash[enPassantIndex];
 }
 
@@ -392,31 +348,104 @@ void Sachovnice::kresli()
 
 int Sachovnice::hodnotaSachovnice()
 {
-    if (jeRemiza()) return 0;
-    int hodnota = statickeHodnoceni();
-    if (jeMat(BILAF))  hodnota -= 99999;
-    if (jeMat(CERNAF)) hodnota += 99999;
-    return hodnota;
+    if (jeMat(barvicka)) return barvicka == BILAF ? -99999 : 99999;
+    if (jeRemiza() || generujTahy(barvicka).empty()) return 0;
+    return statickeHodnoceni();
 }
 
 bool Sachovnice::jeRemizaFifty() const
 {
+    // 50 tahu kazdeho hrace = 100 polotahu bez brani a bez tahu pesakem.
     return polotahyBezBrani >= 100;
 }
 
 bool Sachovnice::jeRemizaOpakovanim() const
 {
-    if (historieHash.empty()) return false;
-    Uint64 aktualni = historieHash.back();
     int pocet = 0;
     for (Uint64 h : historieHash)
-        if (h == aktualni) ++pocet;
+        if (h == hash) ++pocet;
     return pocet >= 3;
 }
 
 bool Sachovnice::jeRemiza() const
 {
-    return jeRemizaFifty() || jeRemizaOpakovanim();
+    // Hra automaticky uplatnuje narok na remizu.
+    return jeRemizaFifty() || jeRemizaOpakovanim() || jeRemizaMaterialem();
+}
+
+bool Sachovnice::jeRemizaMaterialem() const
+{
+    int lehke = 0, kone = 0, barvaPole = -1;
+    bool stejneBarvy = true;
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+        Figurka* f = pozice[y][x];
+        if (!f || f->kdoJsi() % 6 == 5) continue;
+        int typ = f->kdoJsi() % 6;
+        if (typ != 2 && typ != 3) return false;
+        ++lehke;
+        if (typ == 2) ++kone;
+        else {
+            int b = (y + x) % 2;
+            if (barvaPole >= 0 && barvaPole != b) stejneBarvy = false;
+            barvaPole = b;
+        }
+    }
+    // K, K+B nebo K+N proti K; pripadne pouze strelci jedne barvy poli.
+    // Dva kone ani protibarevni strelci nejsou automaticky mrtva pozice.
+    return lehke <= 1 || (kone == 0 && stejneBarvy);
+}
+
+bool Sachovnice::jeKonecHry()
+{
+    return jeRemiza() || generujTahy(barvicka).empty();
+}
+
+const char* Sachovnice::textKonceHry()
+{
+    if (generujTahy(barvicka).empty())
+        return jeSach(barvicka) ? "Mat" : "Remiza pat";
+    if (jeRemizaOpakovanim()) return "Remiza opakovani";
+    if (jeRemizaFifty()) return "Remiza 50 tahu";
+    if (jeRemizaMaterialem()) return "Remiza material";
+    return "";
+}
+
+int Sachovnice::indexEnPassant()
+{
+    if (enPassantX < 0 || enPassantX > 7 || enPassantY < 0 || enPassantY > 7 ||
+        pozice[enPassantY][enPassantX]) return 64;
+    int smer = (barvicka == BILAF) ? -1 : 1;
+    int rada = enPassantY - smer;
+    if (rada < 0 || rada > 7) return 64;
+    for (int x = enPassantX - 1; x <= enPassantX + 1; x += 2)
+    {
+        if (x < 0 || x > 7) continue;
+        Figurka* f = pozice[rada][x];
+        if (f && f->barva == barvicka && f->kdoJsi() % 6 == 0 &&
+            f->validniTah(rada, x, enPassantY, enPassantX, this) &&
+            f->validniTahSach(rada, x, enPassantY, enPassantX, this))
+            return enPassantY * 8 + enPassantX;
+    }
+    return 64;
+}
+
+Uint64 Sachovnice::hashHledani() const
+{
+    // Stejna pozice muze mit jiny vysledek podle historie a pravidla 50 tahu.
+    // Tento klic je pouze pro hledani; opakovani pouziva puvodni hash pozice.
+    Uint64 klic = hash ^ (Uint64(polotahyBezBrani) * 0x9e3779b97f4a7c15ULL);
+    size_t pocet = std::min(historieHash.size(), size_t(polotahyBezBrani) + 1);
+    for (size_t i = historieHash.size() - pocet; i < historieHash.size(); i++)
+        klic ^= historieHash[i] + 0x9e3779b97f4a7c15ULL + (klic << 6) + (klic >> 2);
+    const double vahy[] = {nastaveni.pesaci, nastaveni.veze, nastaveni.kone,
+        nastaveni.pohyblivostDamy, nastaveni.koncovky, nastaveni.zonaDamy};
+    for (double vaha : vahy) {
+        Uint64 bity;
+        static_assert(sizeof(bity) == sizeof(vaha), "64bit double");
+        memcpy(&bity, &vaha, sizeof(bity));
+        klic ^= bity + 0x9e3779b97f4a7c15ULL + (klic << 6) + (klic >> 2);
+    }
+    return klic;
 }
 
 double Sachovnice::fazeHry() const
@@ -440,249 +469,10 @@ double Sachovnice::fazeHry() const
     return faze;
 }
 
-double Sachovnice::hodnoceniPesaku(double faze) const
-{
-    double skore = 0.0;
-    const double endgame = 1.0 - faze;
-    for (int r = 0; r < 8; ++r) {
-        for (int c = 0; c < 8; ++c) {
-            Figurka* f = pozice[r][c];
-            if (!f || f->kdoJsi() % 6 != 0) continue;
-            const int barva = f->barva;
-            const int znamenko = (barva == BILAF) ? 1 : -1;
-            const int smer = (barva == BILAF) ? -1 : 1;
-
-            bool vedle = false;
-            for (int dc = -1; dc <= 1; dc += 2) {
-                int nx = c + dc;
-                if (nx < 0 || nx > 7) continue;
-                Figurka* n = pozice[r][nx];
-                if (n && n->barva == barva && n->kdoJsi() % 6 == 0) vedle = true;
-            }
-            if (vedle) skore += znamenko * (0.15 + 0.15 * endgame);
-
-            bool kryty = false;
-            int zr = r - smer;
-            if (zr >= 0 && zr < 8) {
-                for (int dc = -1; dc <= 1; dc += 2) {
-                    int nx = c + dc;
-                    if (nx < 0 || nx > 7) continue;
-                    Figurka* n = pozice[zr][nx];
-                    if (n && n->barva == barva && n->kdoJsi() % 6 == 0) kryty = true;
-                }
-            }
-            if (kryty) skore += znamenko * (0.12 + 0.18 * endgame);
-
-            bool pred = false;
-            for (int rr = r + smer; rr >= 0 && rr < 8; rr += smer) {
-                for (int dc = -1; dc <= 1; ++dc) {
-                    int nx = c + dc;
-                    if (nx < 0 || nx > 7) continue;
-                    Figurka* n = pozice[rr][nx];
-                    if (n && n->barva == barva && n->kdoJsi() % 6 == 0) {
-                        pred = true;
-                        break;
-                    }
-                }
-                if (pred) break;
-            }
-            if (pred) skore += znamenko * 0.08;
-
-            bool volny = true;
-            for (int rr = r + smer; rr >= 0 && rr < 8; rr += smer) {
-                for (int dc = -1; dc <= 1; ++dc) {
-                    int nx = c + dc;
-                    if (nx < 0 || nx > 7) continue;
-                    Figurka* n = pozice[rr][nx];
-                    if (n && n->barva != barva && n->kdoJsi() % 6 == 0) {
-                        volny = false;
-                        break;
-                    }
-                }
-                if (!volny) break;
-            }
-            if (volny) {
-                int postup = (barva == BILAF) ? (6 - r) : (r - 1);
-                if (postup < 0) postup = 0;
-                double bonus = 0.25 + 0.35 * postup + 0.55 * postup * endgame;
-                skore += znamenko * bonus;
-            }
-
-            bool sousedniSoubor = false;
-            for (int dc = -1; dc <= 1; dc += 2) {
-                int nx = c + dc;
-                if (nx < 0 || nx > 7) continue;
-                for (int rr = 0; rr < 8; ++rr) {
-                    Figurka* n = pozice[rr][nx];
-                    if (n && n->barva == barva && n->kdoJsi() % 6 == 0)
-                        sousedniSoubor = true;
-                }
-            }
-            if (!sousedniSoubor) skore -= znamenko * (0.18 + 0.12 * endgame);
-        }
-    }
-    return skore;
-}
-
-double Sachovnice::hodnoceniKralu(double faze) const
-{
-
-    static const double midB[8][8] = {
-        {-3.0, -4.0, -4.0, -5.0, -5.0, -4.0, -4.0, -3.0},
-        {-3.0, -4.0, -4.0, -5.0, -5.0, -4.0, -4.0, -3.0},
-        {-3.0, -4.0, -4.0, -5.0, -5.0, -4.0, -4.0, -3.0},
-        {-3.0, -4.0, -4.0, -5.0, -5.0, -4.0, -4.0, -3.0},
-        {-2.0, -3.0, -3.0, -4.0, -4.0, -3.0, -3.0, -2.0},
-        {-1.0, -2.0, -2.0, -2.0, -2.0, -2.0, -2.0, -1.0},
-        { 2.0,  2.0,  0.0,  0.0,  0.0,  0.0,  2.0,  2.0},
-        { 2.0,  3.0,  1.0,  0.0,  0.0,  1.0,  3.0,  2.0}
-    };
-    static const double endC[8][8] = {
-        {-5.0, -3.0, -1.0,  0.0,  0.0, -1.0, -3.0, -5.0},
-        {-3.0, -1.0,  1.0,  2.0,  2.0,  1.0, -1.0, -3.0},
-        {-1.0,  1.0,  3.0,  4.0,  4.0,  3.0,  1.0, -1.0},
-        { 0.0,  2.0,  4.0,  5.0,  5.0,  4.0,  2.0,  0.0},
-        { 0.0,  2.0,  4.0,  5.0,  5.0,  4.0,  2.0,  0.0},
-        {-1.0,  1.0,  3.0,  4.0,  4.0,  3.0,  1.0, -1.0},
-        {-3.0, -1.0,  1.0,  2.0,  2.0,  1.0, -1.0, -3.0},
-        {-5.0, -3.0, -1.0,  0.0,  0.0, -1.0, -3.0, -5.0}
-    };
-
-    double skore = 0.0;
-    const double endgame = 1.0 - faze;
-    int wb[2] = {-1, -1}, cb[2] = {-1, -1};
-
-    for (int r = 0; r < 8; ++r) {
-        for (int c = 0; c < 8; ++c) {
-            Figurka* f = pozice[r][c];
-            if (!f || f->kdoJsi() % 6 != 5) continue;
-            if (f->barva == BILAF) { wb[0] = r; wb[1] = c; }
-            else { cb[0] = r; cb[1] = c; }
-
-            double currentPst = (f->barva == BILAF) ? midB[r][c] : midB[7 - r][c];
-            double mid = currentPst;
-            double end = endC[r][c];
-            double pst = mid * faze + end * endgame;
-            double delta = pst - currentPst;
-            skore += (f->barva == BILAF) ? delta : -delta;
-        }
-    }
-
-    if (wb[0] >= 0 && cb[0] >= 0 && endgame > 0.45) {
-        double wCent = -(std::abs(wb[0] - 3.5) + std::abs(wb[1] - 3.5));
-        double cCent = -(std::abs(cb[0] - 3.5) + std::abs(cb[1] - 3.5));
-        skore += (wCent - cCent) * 0.35 * endgame;
-    }
-    return skore;
-}
-
-double Sachovnice::hodnoceniMinor(double faze) const
-{
-    double skore = 0.0;
-    const double endgame = 1.0 - faze;
-    int bileStrelci = 0, cerneStrelci = 0;
-    int bileKone = 0, cerneKone = 0;
-    for (int r = 0; r < 8; ++r)
-        for (int c = 0; c < 8; ++c) {
-            Figurka* f = pozice[r][c];
-            if (!f) continue;
-            int typ = f->kdoJsi() % 6;
-            if (typ == 3) {
-                if (f->barva == BILAF) ++bileStrelci;
-                else ++cerneStrelci;
-                skore += (f->barva == BILAF ? 1 : -1) * (0.15 + 0.35 * endgame);
-            } else if (typ == 2) {
-                if (f->barva == BILAF) ++bileKone;
-                else ++cerneKone;
-                skore += (f->barva == BILAF ? 1 : -1) * (-0.05 - 0.25 * endgame);
-            }
-        }
-    if (bileStrelci >= 2) skore += 0.35 + 0.25 * endgame;
-    if (cerneStrelci >= 2) skore -= 0.35 + 0.25 * endgame;
-    (void)bileKone; (void)cerneKone;
-    return skore;
-}
-
-double Sachovnice::hodnoceniBezpecnostiKrale(double faze) const
-{
-    if (faze < 0.25) return 0.0;
-    double skore = 0.0;
-    for (int barva = BILAF; barva <= CERNAF; ++barva) {
-        int kr = -1, kc = -1;
-        for (int r = 0; r < 8; ++r)
-            for (int c = 0; c < 8; ++c) {
-                Figurka* f = pozice[r][c];
-                if (f && f->barva == barva && f->kdoJsi() % 6 == 5) {
-                    kr = r; kc = c;
-                }
-            }
-        if (kr < 0) continue;
-        const int znamenko = (barva == BILAF) ? 1 : -1;
-        const int smer = (barva == BILAF) ? -1 : 1;
-
-        int stit = 0;
-        for (int dc = -1; dc <= 1; ++dc) {
-            int x = kc + dc;
-            int y = kr + smer;
-            if (x < 0 || x > 7 || y < 0 || y > 7) continue;
-            Figurka* p = pozice[y][x];
-            if (p && p->barva == barva && p->kdoJsi() % 6 == 0) ++stit;
-        }
-        skore += znamenko * (stit - 2) * 0.25 * faze;
-
-        for (int dc = -1; dc <= 1; ++dc) {
-            int x = kc + dc;
-            if (x < 0 || x > 7) continue;
-            bool maPesaka = false;
-            for (int y = 0; y < 8; ++y) {
-                Figurka* p = pozice[y][x];
-                if (p && p->barva == barva && p->kdoJsi() % 6 == 0) maPesaka = true;
-            }
-            if (!maPesaka) skore -= znamenko * 0.2 * faze;
-        }
-
-        int utoky = 0;
-        for (int r = 0; r < 8; ++r)
-            for (int c = 0; c < 8; ++c) {
-                Figurka* f = pozice[r][c];
-                if (!f || f->barva == barva) continue;
-                int dist = std::max(abs(r - kr), abs(c - kc));
-                int typ = f->kdoJsi() % 6;
-                if (dist <= 3 && (typ == 4 || typ == 1)) ++utoky;
-                if (dist <= 2 && (typ == 2 || typ == 3)) ++utoky;
-            }
-        skore -= znamenko * utoky * 0.22 * faze;
-    }
-    return skore;
-}
-
-double Sachovnice::hodnocenizonyDamy() const
-{
-    const double PENALTA = 0.35;
-    const double PENALTA_KRAL = 0.7;
-    double skore = 0.0;
-    for (int qr = 0; qr < 8; ++qr) {
-        for (int qc = 0; qc < 8; ++qc) {
-            Figurka* dama = pozice[qr][qc];
-            if (!dama || dama->kdoJsi() % 6 != 4) continue;
-            for (int r = qr - 2; r <= qr + 1; ++r) {
-                for (int c = qc - 2; c <= qc + 1; ++c) {
-                    if (r < 0 || r > 7 || c < 0 || c > 7) continue;
-                    if (r == qr && c == qc) continue;
-                    Figurka* f = pozice[r][c];
-                    if (!f || f->barva == dama->barva) continue;
-                    double p = (f->kdoJsi() % 6 == 5) ? PENALTA_KRAL : PENALTA;
-                    skore += (f->barva == BILAF) ? -p : p;
-                }
-            }
-        }
-    }
-    return skore;
-}
-
 int Sachovnice::statickeHodnoceni()
 {
 
+    const double faze = fazeHry();
     double skore = 0.0;
     for(int r = 0; r < 8; r++)
     {
@@ -692,19 +482,13 @@ int Sachovnice::statickeHodnoceni()
             {
                 Figurka* f = pozice[r][c];
                 if(f->barva == BILAF)
-                    skore += f->hodnotaFigurky(r,c);
+                    skore += f->hodnotaFigurky(r,c,this,faze);
                 if(f->barva == CERNAF)
-                    skore -= f->hodnotaFigurky(r,c);
+                    skore -= f->hodnotaFigurky(r,c,this,faze);
             }
         }
     }
-    const double faze = fazeHry();
-    skore += hodnoceniPesaku(faze);
-    skore += hodnoceniKralu(faze);
-    skore += hodnoceniMinor(faze);
-    skore += hodnoceniBezpecnostiKrale(faze);
-    skore += hodnocenizonyDamy();
-    return static_cast<int>(skore * 10.0);
+    return static_cast<int>(std::lround(skore * 10.0));
 }
 
 bool Sachovnice::doselCas() const
@@ -712,84 +496,6 @@ bool Sachovnice::doselCas() const
     return std::chrono::steady_clock::now() >= konecHledani;
 }
 
-bool Sachovnice::tahZOteviraciKnihy(Tah& tah) const
-{
-
-    struct KnihovniTah { int fromX, fromY, toX, toY; };
-    static const KnihovniTah sicilska[] = {
-        {4, 6, 4, 4}, {2, 1, 2, 3}, // 1. e4 c5
-        {6, 7, 5, 5}, {3, 1, 3, 2}, // 2. Nf3 d6
-        {3, 6, 3, 4}, {2, 3, 3, 4}, // 3. d4 cxd4
-        {5, 5, 3, 4}, {6, 0, 5, 2}  // 4. Nxd4 Nf6
-    };
-
-    static const KnihovniTah italska[] = {
-        {4, 6, 4, 4}, {4, 1, 4, 3}, // 1. e4 e5
-        {6, 7, 5, 5}, {1, 0, 2, 2}, // 2. Nf3 Nc6
-        {5, 7, 2, 4}, {5, 0, 2, 3}, // 3. Bc4 Bc5
-        {4, 7, 6, 7}, {6, 0, 5, 2}  // 4. O-O Nf6
-    };
-    static const KnihovniTah londyn[] = {
-        {3, 6, 3, 4}, {3, 1, 3, 3}, // 1. d4 d5
-        {2, 7, 5, 4}, {6, 0, 5, 2}, // 2. Bf4 Nf6
-        {4, 6, 4, 5}, {2, 1, 2, 3}, // 3. e3 c5
-        {6, 7, 5, 5}, {1, 0, 2, 2}  // 4. Nf3 Nc6
-    };
-    static const KnihovniTah damin_gambit[] = {
-        {3, 6, 3, 4}, {3, 1, 3, 3}, // 1. d4 d5
-        {2, 6, 2, 4}, {4, 1, 4, 2}, // 2. c4 e6
-        {1, 7, 2, 5}, {6, 0, 5, 2}  // 3. Nc3 Nf6
-    };
-
-
-
-    static const KnihovniTah viana[] = {
-        {4, 6, 4, 4}, {4, 1, 4, 3}, // 1. e4 e5
-        {6, 7, 4, 5}, {6, 0, 5, 2}, // 2. Nc3 Nf6
-        {5, 6, 5, 5}, {1, 1, 1, 3}, // 3. f3 d6
-        {2, 7, 5, 4}, {5, 0, 4, 2}  // 4. Bc4 Be7
-    };
-
-    static const KnihovniTah giuco_piano[] = {
-        {4, 6, 4, 4}, {4, 1, 4, 3}, // 1. e4 e5
-        {6, 7, 5, 5}, {1, 0, 2, 2}, // 2. Nf3 Nc6
-        {5, 7, 2, 4}, {5, 0, 2, 3}, // 3. Bc4 Bc5
-        {2, 6, 2, 4}, {6, 0, 5, 2}  // 4. c3 Nf6
-    };
-
-    const KnihovniTah* knihy[] = {sicilska, italska, londyn, damin_gambit , viana, giuco_piano};
-    const size_t delky[] = {
-        sizeof(sicilska) / sizeof(sicilska[0]),
-        sizeof(italska) / sizeof(italska[0]),
-        sizeof(londyn) / sizeof(londyn[0]),
-        sizeof(damin_gambit) / sizeof(damin_gambit[0]),
-        sizeof(viana) / sizeof(viana[0]),
-        sizeof(giuco_piano) / sizeof(giuco_piano[0])
-    };
-
-    for (size_t k = 0; k < sizeof(knihy) / sizeof(knihy[0]); ++k) {
-        if (tahZpet.size() >= delky[k]) continue;
-        bool odpovida = true;
-        size_t i = 0;
-        for (std::list<Tah>::const_iterator it = tahZpet.begin(); it != tahZpet.end(); ++it, ++i) {
-            const KnihovniTah& ocekavany = knihy[k][i];
-            if (it->fromX != ocekavany.fromX || it->fromY != ocekavany.fromY ||
-                it->toX != ocekavany.toX || it->toY != ocekavany.toY) {
-                odpovida = false;
-                break;
-            }
-        }
-        if (odpovida) {
-            const KnihovniTah& dalsi = knihy[k][tahZpet.size()];
-            tah = {};
-            tah.fromX = dalsi.fromX; tah.fromY = dalsi.fromY;
-            tah.toX = dalsi.toX; tah.toY = dalsi.toY;
-            tah.promoceTyp = 4;
-            return true;
-        }
-    }
-    return false;
-}
 
 std::vector<Tah> Sachovnice::generujTahy(int barva, bool jenBrani)
 {
@@ -798,174 +504,365 @@ std::vector<Tah> Sachovnice::generujTahy(int barva, bool jenBrani)
         for (int c = 0; c < 8; ++c) {
             Figurka* d = pozice[r][c];
             if (!d || d->barva == barva || d->kdoJsi() % 6 != 4) continue;
-            for (int y = r - 2; y <= r + 1; ++y)
-                for (int x = c - 2; x <= c + 1; ++x)
-                    if (y >= 0 && y < 8 && x >= 0 && x < 8)
+            for (int y = 0; y < 8; ++y)
+                for (int x = 0; x < 8; ++x)
+                    if (Kralovna::jeVZone(r, c, y, x))
                         zonaDamy[y][x] = true;
         }
 
     std::vector<Tah> tahy;
-    for (int r = 0; r < 8; ++r) for (int c = 0; c < 8; ++c) {
-        Figurka* f = pozice[r][c];
-        if (!f || f->barva != barva) continue;
-        for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
-            bool jePromoce = dynamic_cast<Pesak*>(f) && (y == 0 || y == 7);
-            if (jenBrani && !pozice[y][x] && !jePromoce) continue;
-            if (!f->validniTah(r, c, y, x, this) || !f->validniTahSach(r, c, y, x, this)) continue;
-            Tah t = {};
-            t.fromX = c; t.fromY = r; t.toX = x; t.toY = y;
-            t.priorita = pozice[y][x] ? static_cast<int>(pozice[y][x]->hodnota * 100 - f->hodnota) : 0;
-            if (!pozice[y][x] && zonaDamy[y][x])
-                t.priorita -= 40;
-            if (jePromoce) {
-
-                for (int typ = 1; typ <= 4; ++typ) {
-                    Tah p = t;
-                    p.promoceTyp = typ;
-                    p.priorita += 8000 + (typ == 4 ? 100 : 0);
-                    tahy.push_back(p);
-                }
-            } else {
-                t.promoceTyp = 4;
-                tahy.push_back(t);
-            }
+    tahy.reserve(64);
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 8; c++)
+        {
+            Figurka* f = pozice[r][c];
+            if (f && f->barva == barva) f->generujTahy(r, c, this, tahy, jenBrani);
         }
-    }
+    for (Tah& t : tahy)
+        if (!pozice[t.toY][t.toX] && zonaDamy[t.toY][t.toX])
+            t.priorita -= static_cast<int>(std::lround(nastaveni.zonaDamy * Kralovna::penaltaZonaDamy * 100.0));
     std::sort(tahy.begin(), tahy.end(), [](const Tah& a, const Tah& b) { return a.priorita > b.priorita; });
     return tahy;
 }
 
-int Sachovnice::quiescence(int alpha, int beta, int barva, int ply)
-{
-    if (doselCas()) { vyprselCas = true; return 0; }
-    if (jeRemiza()) return 0;
-    bool vSachu = jeSach(barva);
-    int standPat = (barva == BILAF) ? statickeHodnoceni() : -statickeHodnoceni();
-    if (!vSachu) {
-        if (standPat >= beta) return beta;
-        if (standPat > alpha) alpha = standPat;
-    }
-    std::vector<Tah> tahy = generujTahy(barva, !vSachu);
-    if (tahy.empty()) {
-        if (vSachu) return -99999 + ply;
 
-        return generujTahy(barva).empty() ? 0 : alpha;
+static int cisloTahu(const Tah& t)
+{
+    return 1 + (((t.fromY * 8 + t.fromX) * 64 + t.toY * 8 + t.toX) * 5 + t.promoceTyp);
+}
+
+bool Sachovnice::davaTahSach(const Tah& t)
+{
+    // Legalita uz byla overena. Docasne zmenime jen figurky, ne historii a hash.
+    Figurka* puvodni = pozice[t.fromY][t.fromX];
+    Figurka* zajata = pozice[t.toY][t.toX];
+    Figurka* enPassant = t.enPassant ? pozice[t.fromY][t.toX] : NULL;
+    std::unique_ptr<Figurka> povysena(t.promoce ? vytvorPromoci(t.promoceTyp, puvodni->barva, false) : NULL);
+    bool rosada = puvodni->kdoJsi() % 6 == 5 && abs(t.toX - t.fromX) == 2;
+    int vezOd = t.toX == 6 ? 7 : 0, vezNa = t.toX == 6 ? 5 : 3;
+    pozice[t.toY][t.toX] = povysena ? povysena.get() : puvodni;
+    pozice[t.fromY][t.fromX] = NULL;
+    if (t.enPassant) pozice[t.fromY][t.toX] = NULL;
+    if (rosada) { pozice[t.fromY][vezNa] = pozice[t.fromY][vezOd]; pozice[t.fromY][vezOd] = NULL; }
+    bool sach = jeSach(1 - puvodni->barva);
+    if (rosada) { pozice[t.fromY][vezOd] = pozice[t.fromY][vezNa]; pozice[t.fromY][vezNa] = NULL; }
+    if (t.enPassant) pozice[t.fromY][t.toX] = enPassant;
+    pozice[t.fromY][t.fromX] = puvodni;
+    pozice[t.toY][t.toX] = zajata;
+    return sach;
+}
+
+void Sachovnice::seradTahy(std::vector<Tah>& tahy, int vzdalenost, const Hashtable* zaznam)
+{
+    for (Tah& t : tahy) {
+        bool brani = pozice[t.toY][t.toX] || t.enPassant;
+        int puvodniPriorita = t.priorita;
+        t.davaSach = davaTahSach(t);
+        if (brani) t.priorita = 100000 + puvodniPriorita;
+        else t.priorita = puvodniPriorita;
+        if (t.promoce) t.priorita += 200000;
+        if (t.davaSach) t.priorita += 60000;
+        if (!brani && !t.promoce) {
+            int cislo = cisloTahu(t);
+            if (vzdalenost < 128 && cislo == killer[vzdalenost][0]) t.priorita += 50000;
+            else if (vzdalenost < 128 && cislo == killer[vzdalenost][1]) t.priorita += 40000;
+            t.priorita += historieTahu[barvicka][t.fromY * 8 + t.fromX][t.toY * 8 + t.toX];
+        }
+        if (zaznam && t.fromX == zaznam->fromX && t.fromY == zaznam->fromY &&
+            t.toX == zaznam->toX && t.toY == zaznam->toY && t.promoceTyp == zaznam->promoceTyp)
+            t.priorita = 1000000;
     }
+    std::stable_sort(tahy.begin(), tahy.end(), [](const Tah& a, const Tah& b) { return a.priorita > b.priorita; });
+}
+
+void Sachovnice::ulozDobryTah(const Tah& t, int hloubka, int vzdalenost)
+{
+    if (t.promoce || t.enPassant || pozice[t.toY][t.toX]) return;
+    int cislo = cisloTahu(t);
+    if (vzdalenost < 128 && killer[vzdalenost][0] != cislo) {
+        killer[vzdalenost][1] = killer[vzdalenost][0];
+        killer[vzdalenost][0] = cislo;
+    }
+    int& skore = historieTahu[barvicka][t.fromY * 8 + t.fromX][t.toY * 8 + t.toX];
+    int bonus = std::min(1000, hloubka * hloubka * 16);
+    skore += bonus - skore * bonus / 16000;
+}
+
+int Sachovnice::quiescence(int alpha, int beta, int barva, int ply, int qHloubka)
+{
+    ++statistiky.pocetPozic;
+    if (doselCas()) { vyprselCas = true; return 0; }
+    bool vSachu = jeSach(barva);
+    std::vector<Tah> tahy = generujTahy(barva);
+    if (tahy.empty()) return vSachu ? -HODNOTA_MATU + ply : 0;
+    if (jeRemiza()) return 0;
+    int hodnota = (barva == BILAF) ? statickeHodnoceni() : -statickeHodnoceni();
+    // V sachu se nesmi pouzit stand-pat. Na bezpecnostnim limitu hodnotime unik.
+    if (ply >= 96 || qHloubka >= 24) {
+        if (!vSachu) return hodnota;
+        int nejlepsi = -100000;
+        for (const Tah& t : tahy) {
+            pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+            int skore;
+            if (jeMat(barvicka)) skore = HODNOTA_MATU - ply - 1;
+            else if (jeRemiza() || generujTahy(barvicka).empty()) skore = 0;
+            else skore = (barva == BILAF ? 1 : -1) * statickeHodnoceni();
+            tahniZpet();
+            nejlepsi = std::max(nejlepsi, skore);
+        }
+        return nejlepsi;
+    }
+    if (!vSachu) {
+        if (hodnota >= beta) return hodnota;
+        if (hodnota > alpha) alpha = hodnota;
+    }
+    // Tiche sachy jen na zacatku quiescence; obrany proti sachu vzdy vsechny.
+    if (!vSachu && qHloubka >= 1)
+        tahy.erase(std::remove_if(tahy.begin(), tahy.end(), [&](const Tah& t) {
+            return !pozice[t.toY][t.toX] && !t.enPassant && !t.promoce;
+        }), tahy.end());
+    seradTahy(tahy, ply);
     for (const Tah& t : tahy) {
+        bool tichy = !pozice[t.toY][t.toX] && !t.enPassant && !t.promoce;
+        if (!vSachu && tichy && !(qHloubka == 0 && t.davaSach)) continue;
+        if (!vSachu && tichy) ++statistiky.ticheSachy;
         pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
-        int score = -quiescence(-beta, -alpha, barvicka, ply + 1);
+        int hodnotaTahu = -quiescence(-beta, -alpha, barvicka, ply + 1, qHloubka + 1);
         tahniZpet();
         if (vyprselCas) return 0;
-        if (score >= beta) return beta;
-        if (score > alpha) alpha = score;
+        if (hodnotaTahu >= beta) return hodnotaTahu;
+        if (hodnotaTahu > alpha) alpha = hodnotaTahu;
     }
     return alpha;
 }
 
-int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva)
+int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva, int vzdalenost, int zbyvaProdlouzeni)
 {
+    if (hloubka <= 0 || vzdalenost >= 96) return quiescence(alpha, beta, barva, vzdalenost);
+    ++statistiky.pocetPozic;
     if (doselCas()) { vyprselCas = true; return 0; }
-    if (jeRemiza()) return 0;
-    const int puvodniAlpha = alpha;
-    int tableIndex = hash & TRANSPOZICNI_MASKA;
-    Hashtable& entry = pole[tableIndex];
-    if (entry.tahHash == hash && entry.hloubka >= hloubka)
-    {
-        if (entry.typ == 0) return entry.hodnota;
-        if (entry.typ == 1) alpha = std::max(alpha, entry.hodnota);
-        if (entry.typ == 2) beta = std::min(beta, entry.hodnota);
-        if (alpha >= beta) return entry.hodnota;
+    if (jeRemiza()) return jeMat(barva) ? -HODNOTA_MATU + vzdalenost : 0;
+    Uint64 klic = hashHledani() ^ (Uint64(zbyvaProdlouzeni) * 0xd6e8feb86659fd93ULL);
+    if (!tahZpet.empty() && tahZpet.back().vyhozena)
+        klic ^= Uint64(1 + tahZpet.back().toY * 8 + tahZpet.back().toX) * 0xa0761d6478bd642fULL;
+    const int puvodniAlpha = alpha, puvodniBeta = beta;
+    Hashtable zaznam;
+    bool nalezen = tabulka->najdi(klic, zaznam);
+    if (nalezen) ++statistiky.zasahyTabulky;
+    if (nalezen && zaznam.hloubka >= hloubka) {
+        int hodnota = hodnotaZTabulky(zaznam.hodnota, vzdalenost);
+        if (zaznam.typ == 0) return hodnota;
+        // Nemeni se okno; ukladani meze pak odpovida skutecne prohledanemu oknu.
+        if (zaznam.typ == 1 && hodnota >= beta) return hodnota;
+        if (zaznam.typ == 2 && hodnota <= alpha) return hodnota;
     }
-    if (hloubka == 0) return quiescence(alpha, beta, barva, 0);
-
     std::vector<Tah> tahy = generujTahy(barva);
-    if (tahy.empty()) return jeSach(barva) ? -99999 : 0;
-    if (entry.tahHash == hash) {
-        std::stable_sort(tahy.begin(), tahy.end(), [&entry](const Tah& a, const Tah& b) {
-            bool aTT = a.fromX == entry.fromX && a.fromY == entry.fromY && a.toX == entry.toX && a.toY == entry.toY;
-            bool bTT = b.fromX == entry.fromX && b.fromY == entry.fromY && b.toX == entry.toX && b.toY == entry.toY;
-            return aTT && !bTT;
-        });
-    }
+    bool vSachu = jeSach(barva);
+    if (tahy.empty()) return vSachu ? -HODNOTA_MATU + vzdalenost : 0;
+    seradTahy(tahy, vzdalenost, nalezen ? &zaznam : NULL);
     Tah nejlepsi = tahy[0];
     int maxEval = -100000;
     for (const Tah& t : tahy) {
+        bool brani = pozice[t.toY][t.toX] || t.enPassant;
+        bool vynuceneBrani = brani && tahy.size() == 1;
+        if (brani && !tahZpet.empty()) {
+            const Tah& predchozi = tahZpet.back();
+            vynuceneBrani |= predchozi.vyhozena && predchozi.toX == t.toX && predchozi.toY == t.toY;
+        }
+        Figurka* f = pozice[t.fromY][t.fromX];
+        bool volnyPredPromoci = f->kdoJsi() % 6 == 0 &&
+            (barva == BILAF ? t.toY <= 1 : t.toY >= 6) &&
+            static_cast<Pesak*>(f)->jeVolny(t.fromY, t.fromX, this);
+        int navic = zbyvaProdlouzeni > 0 && hloubka == 1 &&
+            (t.davaSach || (vSachu && tahy.size() == 1) || vynuceneBrani || t.promoce || volnyPredPromoci) ? 1 : 0;
+        statistiky.prodlouzeni += navic;
         pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
-        int eval = -negaMax(hloubka - 1, -beta, -alpha, barvicka);
+        int eval = -negaMax(hloubka - 1 + navic, -beta, -alpha, barvicka,
+            vzdalenost + 1, zbyvaProdlouzeni - navic);
         tahniZpet();
         if (vyprselCas) return 0;
         if (eval > maxEval) { maxEval = eval; nejlepsi = t; }
         alpha = std::max(alpha, eval);
-        if (alpha >= beta) break;
+        if (alpha >= beta) {
+            ++statistiky.odriznuti;
+            ulozDobryTah(t, hloubka, vzdalenost);
+            break;
+        }
     }
-    entry.tahHash = hash; entry.hloubka = hloubka; entry.hodnota = maxEval;
-    entry.typ = (maxEval <= puvodniAlpha) ? 2 : (maxEval >= beta ? 1 : 0);
-    entry.fromX = nejlepsi.fromX; entry.fromY = nejlepsi.fromY; entry.toX = nejlepsi.toX; entry.toY = nejlepsi.toY;
+    zaznam.tahHash = klic; zaznam.hloubka = hloubka;
+    zaznam.hodnota = hodnotaDoTabulky(maxEval, vzdalenost);
+    zaznam.typ = maxEval <= puvodniAlpha ? 2 : (maxEval >= puvodniBeta ? 1 : 0);
+    zaznam.fromX = nejlepsi.fromX; zaznam.fromY = nejlepsi.fromY;
+    zaznam.toX = nejlepsi.toX; zaznam.toY = nejlepsi.toY; zaznam.promoceTyp = nejlepsi.promoceTyp;
+    tabulka->uloz(zaznam);
     return maxEval;
 }
-
-Tah Sachovnice::najdiTahRobota()
+Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPracovniku, bool pouzijKnihu)
 {
+    auto zacatek = std::chrono::steady_clock::now();
+    statistiky = StatistikyHledani();
+    prubehHledani.clear();
+    vyprselCas = false;
+    konecHledani = zacatek + std::chrono::milliseconds(std::max(0, casNaTahMs));
+    auto ulozCas = [&]() {
+        statistiky.casMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - zacatek).count();
+    };
+
+    if (jeRemiza()) {
+        Tah zadny = {}; zadny.fromX = -1;
+        ulozCas();
+        return zadny;
+    }
     std::vector<Tah> tahy = generujTahy(barvicka);
-    if (tahy.empty()) { Tah zadny = {}; zadny.fromX = -1; return zadny; }
+    if (tahy.empty()) {
+        Tah zadny = {}; zadny.fromX = -1;
+        ulozCas();
+        return zadny;
+    }
 
     Tah knihovniTah = {};
-    if (tahZOteviraciKnihy(knihovniTah)) {
-
-        for (const Tah& legalniTah : tahy) {
-            if (legalniTah.fromX == knihovniTah.fromX && legalniTah.fromY == knihovniTah.fromY &&
-                legalniTah.toX == knihovniTah.toX && legalniTah.toY == knihovniTah.toY) {
-                return legalniTah;
+    if (pouzijKnihu && tahZOteviraciKnihy(knihovniTah)) {
+        for (const Tah& t : tahy) {
+            if (t.fromX == knihovniTah.fromX && t.fromY == knihovniTah.fromY &&
+                t.toX == knihovniTah.toX && t.toY == knihovniTah.toY && t.promoceTyp == knihovniTah.promoceTyp) {
+                statistiky.zKnihy = true;
+                ulozCas();
+                return t;
             }
         }
     }
+
     Tah vybrany = tahy[0];
-    konecHledani = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
-    for (int hloubka = 1; hloubka <= 32; ++hloubka) {
-        struct Vysledek { int hodnota; bool vyprsel; };
-        std::vector<Vysledek> vysledky(tahy.size(), Vysledek{-100000, false});
-        std::atomic<size_t> dalsi(0);
-        const unsigned jadra = std::thread::hardware_concurrency();
-
-        const unsigned pocetPracovniku = std::min<unsigned>(
-            tahy.size(), jadra > 1 ? jadra - 1 : 1);
-        std::vector<std::thread> pracovnici;
-        pracovnici.reserve(pocetPracovniku);
-        for (unsigned i = 0; i < pocetPracovniku; ++i) {
-            pracovnici.push_back(std::thread([&]() {
-                Sachovnice lokalni(*this, true);
-                lokalni.konecHledani = konecHledani;
-                for (;;) {
-                    size_t index = dalsi.fetch_add(1);
-                    if (index >= tahy.size() || lokalni.doselCas()) break;
-                    const Tah& t = tahy[index];
-                    lokalni.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
-                    int eval = -lokalni.negaMax(hloubka - 1, -100000, 100000, lokalni.barvicka);
-                    lokalni.tahniZpet();
-                    vysledky[index] = Vysledek{eval, lokalni.vyprselCas};
-                }
-            }));
-        }
-        for (std::thread& pracovnik : pracovnici) pracovnik.join();
-        if (doselCas()) break;
-        Tah kandidat = vybrany;
-        int maxEval = -100000;
-        bool neuplnaHloubka = false;
-        for (size_t i = 0; i < tahy.size(); ++i) {
-            if (vysledky[i].vyprsel) { neuplnaHloubka = true; break; }
-            if (vysledky[i].hodnota > maxEval) {
-                maxEval = vysledky[i].hodnota;
-                kandidat = tahy[i];
-            }
-        }
-        if (neuplnaHloubka) break;
-        vybrany = kandidat;
-        std::stable_sort(tahy.begin(), tahy.end(), [&vybrany](const Tah& a, const Tah& b) {
-            bool aBest = a.fromX == vybrany.fromX && a.fromY == vybrany.fromY && a.toX == vybrany.toX && a.toY == vybrany.toY;
-            bool bBest = b.fromX == vybrany.fromX && b.fromY == vybrany.fromY && b.toX == vybrany.toX && b.toY == vybrany.toY;
-            return aBest && !bBest;
-        });
+    if (doselCas() || maxHloubka <= 0) {
+        vyprselCas = doselCas();
+        ulozCas();
+        return vybrany;
     }
+    seradTahy(tahy, 0);
+    const unsigned jadra = std::thread::hardware_concurrency();
+    const unsigned pocetPracovniku = std::min<unsigned>(tahy.size(),
+        maxPracovniku ? maxPracovniku : (jadra > 1 ? jadra - 1 : 1));
+    statistiky.pocetPracovniku = pocetPracovniku;
+    tabulka->novaGenerace();
+    std::vector<std::unique_ptr<Sachovnice>> pozicePracovniku;
+    for (unsigned i = 0; i < pocetPracovniku; i++) {
+        pozicePracovniku.emplace_back(new Sachovnice(*this, true));
+        pozicePracovniku.back()->konecHledani = konecHledani;
+    }
+
+    struct Vysledek { int hodnota; bool hotovy; };
+    std::vector<Vysledek> vysledky(tahy.size(), Vysledek{0, false});
+    std::vector<size_t> poradi(tahy.size());
+    std::iota(poradi.begin(), poradi.end(), 0);
+    std::mutex zamyk;
+    std::condition_variable novaHloubka, hloubkaHotova;
+    int zadanaHloubka = 0;
+    unsigned hotovi = 0;
+    bool konec = false;
+    std::vector<std::thread> pracovnici;
+    auto ukonciPracovniky = [&]() {
+        {
+            std::lock_guard<std::mutex> zamek(zamyk);
+            konec = true;
+        }
+        novaHloubka.notify_all();
+        for (std::thread& pracovnik : pracovnici)
+            if (pracovnik.joinable()) pracovnik.join();
+    };
+
+    try {
+        for (unsigned i = 0; i < pocetPracovniku; i++) {
+            pracovnici.emplace_back([&, i]() {
+                Sachovnice& lokalni = *pozicePracovniku[i];
+                int posledniHloubka = 0;
+                for (;;) {
+                    int hloubka;
+                    {
+                        std::unique_lock<std::mutex> zamek(zamyk);
+                        novaHloubka.wait(zamek, [&]() { return konec || zadanaHloubka > posledniHloubka; });
+                        if (konec) return;
+                        hloubka = zadanaHloubka;
+                    }
+                    // Kazdy korenovy tah zustava stejnemu pracovnikovi i jeho tabulce.
+                    int nejlepsiHodnota = -100000;
+                    for (size_t index : poradi) {
+                        if (index % pocetPracovniku != i) continue;
+                        if (lokalni.doselCas()) break;
+                        const Tah& t = tahy[index];
+                        lokalni.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+                        int hodnota = -lokalni.negaMax(hloubka - 1, -100000, -nejlepsiHodnota, lokalni.barvicka, 1);
+                        lokalni.tahniZpet();
+                        vysledky[index] = Vysledek{hodnota, !lokalni.vyprselCas};
+                        if (lokalni.vyprselCas) break;
+                        nejlepsiHodnota = std::max(nejlepsiHodnota, hodnota);
+                    }
+                    {
+                        std::lock_guard<std::mutex> zamek(zamyk);
+                        posledniHloubka = hloubka;
+                        ++hotovi;
+                    }
+                    hloubkaHotova.notify_one();
+                }
+            });
+        }
+
+        for (int hloubka = 1; hloubka <= maxHloubka && !doselCas(); hloubka++) {
+            {
+                std::lock_guard<std::mutex> zamek(zamyk);
+                std::fill(vysledky.begin(), vysledky.end(), Vysledek{0, false});
+                hotovi = 0;
+                zadanaHloubka = hloubka;
+            }
+            novaHloubka.notify_all();
+            {
+                std::unique_lock<std::mutex> zamek(zamyk);
+                hloubkaHotova.wait(zamek, [&]() { return hotovi == pocetPracovniku; });
+            }
+            bool uplnaHloubka = true;
+            size_t nejlepsi = poradi[0];
+            for (size_t index : poradi) {
+                if (!vysledky[index].hotovy) { uplnaHloubka = false; break; }
+                if (vysledky[index].hodnota > vysledky[nejlepsi].hodnota) nejlepsi = index;
+            }
+            if (!uplnaHloubka) break;
+            vybrany = tahy[nejlepsi];
+            vybrany.hodnota = vysledky[nejlepsi].hodnota;
+            statistiky.hodnota = vybrany.hodnota;
+            statistiky.dokoncenaHloubka = hloubka;
+            statistiky.pocetPozic = statistiky.zasahyTabulky = 0;
+            statistiky.prodlouzeni = statistiky.ticheSachy = statistiky.odriznuti = 0;
+            for (const auto& lokalni : pozicePracovniku) {
+                statistiky.pocetPozic += lokalni->statistiky.pocetPozic;
+                statistiky.zasahyTabulky += lokalni->statistiky.zasahyTabulky;
+                statistiky.prodlouzeni += lokalni->statistiky.prodlouzeni;
+                statistiky.ticheSachy += lokalni->statistiky.ticheSachy;
+                statistiky.odriznuti += lokalni->statistiky.odriznuti;
+            }
+            ulozCas();
+            prubehHledani.push_back(statistiky);
+            std::stable_sort(poradi.begin(), poradi.end(), [&](size_t a, size_t b) {
+                return vysledky[a].hodnota > vysledky[b].hodnota;
+            });
+            if (statistiky.hodnota >= HRANICE_MATU && HODNOTA_MATU - statistiky.hodnota <= hloubka)
+                break;
+        }
+    } catch (...) {
+        ukonciPracovniky();
+        throw;
+    }
+    ukonciPracovniky();
+    statistiky.pocetPozic = statistiky.zasahyTabulky = 0;
+    statistiky.prodlouzeni = statistiky.ticheSachy = statistiky.odriznuti = 0;
+    for (const auto& lokalni : pozicePracovniku) {
+        statistiky.pocetPozic += lokalni->statistiky.pocetPozic;
+        statistiky.zasahyTabulky += lokalni->statistiky.zasahyTabulky;
+        statistiky.prodlouzeni += lokalni->statistiky.prodlouzeni;
+        statistiky.ticheSachy += lokalni->statistiky.ticheSachy;
+        statistiky.odriznuti += lokalni->statistiky.odriznuti;
+    }
+    vyprselCas = doselCas();
+    ulozCas();
     return vybrany;
 }
 
@@ -976,6 +873,7 @@ void Sachovnice::robot()
         pohni(vybrany.fromY, vybrany.fromX, vybrany.toY, vybrany.toX, vybrany.promoceTyp);
 }
 void Sachovnice::pohni(int fromY, int fromX, int toY, int toX, int promoceTyp) {
+    if (jeRemiza()) return;
     Figurka* f = pozice[fromY][fromX];
     if (!f) return;
 
@@ -1007,7 +905,7 @@ void Sachovnice::pohni(int fromY, int fromX, int toY, int toX, int promoceTyp) {
 
     // Castling rights are position state, not derivable from piece placement.
     hash ^= castleRights[pravaRosady()];
-    int staryEnPassant = (enPassantX >= 0 && enPassantY >= 0) ? enPassantY * 8 + enPassantX : 64;
+    int staryEnPassant = indexEnPassant();
     hash ^= enPassantHash[staryEnPassant];
 
     hash ^= table[fromY][fromX][f->kdoJsi()];
@@ -1033,10 +931,9 @@ void Sachovnice::pohni(int fromY, int fromX, int toY, int toX, int promoceTyp) {
 
     if (aktualniTah.promoce) {
         tahZpet.push_back(aktualniTah);
-        pozice[toY][toX] = vytvorPromoci(promoceTyp, f->barva);
+        pozice[toY][toX] = vytvorPromoci(promoceTyp, f->barva, grafikaFigurek);
         pozice[fromY][fromX] = NULL;
         f->pohlase(fromY, fromX, toY, toX, this);
-        delete f;
     } else {
         if (aktualniTah.rosada) {
             int rookFrom = (toX == 6) ? 7 : 0;
@@ -1072,7 +969,7 @@ void Sachovnice::pohni(int fromY, int fromX, int toY, int toX, int promoceTyp) {
     hash ^= blackToMove;
     barvicka = (barvicka == BILAF) ? CERNAF : BILAF;
     hash ^= castleRights[pravaRosady()];
-    int novyEnPassant = (enPassantX >= 0 && enPassantY >= 0) ? enPassantY * 8 + enPassantX : 64;
+    int novyEnPassant = indexEnPassant();
     hash ^= enPassantHash[novyEnPassant];
     historieHash.push_back(hash);
 }
@@ -1095,16 +992,14 @@ void Sachovnice::tahniZpet() {
     polotahyBezBrani = posledni.predchoziPolotahy;
 
     hash ^= castleRights[pravaRosady()];
-    int aktualniEnPassant = (enPassantX >= 0 && enPassantY >= 0) ? enPassantY * 8 + enPassantX : 64;
+    int aktualniEnPassant = indexEnPassant();
     hash ^= enPassantHash[aktualniEnPassant];
 
     hash ^= table[posledni.toY][posledni.toX][f->kdoJsi()];
 
     if (posledni.promoce) {
-	    int puvod = pozice[posledni.toY][posledni.toX]->barva;
-
-		delete pozice[posledni.toY][posledni.toX];
-		pozice[posledni.fromY][posledni.fromX] = new Pesak(puvod);
+        delete pozice[posledni.toY][posledni.toX];
+        pozice[posledni.fromY][posledni.fromX] = posledni.promoce2;
     }
     else {
         pozice[posledni.fromY][posledni.fromX] = f;
@@ -1150,12 +1045,13 @@ void Sachovnice::tahniZpet() {
     enPassantX = posledni.predchoziEnPassantX;
     enPassantY = posledni.predchoziEnPassantY;
     hash ^= castleRights[pravaRosady()];
-    int obnovenyEnPassant = (enPassantX >= 0 && enPassantY >= 0) ? enPassantY * 8 + enPassantX : 64;
+    int obnovenyEnPassant = indexEnPassant();
     hash ^= enPassantHash[obnovenyEnPassant];
 }
 
 void Sachovnice::klik(int kx, int ky)
 {
+    if (jeKonecHry()) return;
     int x = (kx - strana_ctverecku) / strana_ctverecku;
     int y = (ky - strana_ctverecku) / strana_ctverecku;
 
@@ -1196,7 +1092,7 @@ void Sachovnice::klik(int kx, int ky)
 
     Figurka* f = pozice[vybrana[0]][vybrana[1]];
     bool tahJeValidni = f->validniTah(vybrana[0], vybrana[1], y, x, this);
-    bool noSach = f->validniTahSach(vybrana[0], vybrana[1],y,x,this);
+    bool noSach = tahJeValidni && f->validniTahSach(vybrana[0], vybrana[1],y,x,this);
 
     if (tahJeValidni)
     {
@@ -1231,7 +1127,6 @@ bool Sachovnice::jeSach(int barvaKrale){
         }
     }
 ven:
-
     if (!kralNalezen) return true;
     int barvaUtocnika = (barvaKrale == BILAF) ? CERNAF : BILAF;
     if(jePolickoOhrozeno(kx,ky,barvaUtocnika)) return true;
@@ -1239,28 +1134,17 @@ ven:
     return false;
 }
 
-bool Sachovnice::jePolickoOhrozeno(int x, int y, int barvaUtocnika){
-    for(int r = 0; r < 8; r++){
-        for(int c = 0; c < 8; c++){
-            if(pozice[r][c] != NULL)
-            {
-                Figurka* f = pozice[r][c];
-                if(f && f->barva == barvaUtocnika ){
-
-                    if (dynamic_cast<Pesak*>(f)) {
-                        int smer = (barvaUtocnika == BILAF) ? -1 : 1;
-                        if (y - r == smer && abs(x - c) == 1) return true;
-                        continue;
-                    }
-                    if(f->validniTah(r,c,y,x,this))
-                        return true;
-                }
-            }
+bool Sachovnice::jePolickoOhrozeno(int x, int y, int barvaUtocnika)
+{
+    for (int r = 0; r < 8; r++)
+        for (int c = 0; c < 8; c++)
+        {
+            Figurka* f = pozice[r][c];
+            if (f && f->barva == barvaUtocnika && f->ohrozujePolicko(r, c, y, x, this))
+                return true;
         }
-    }
     return false;
 }
-
 
 void Sachovnice::tahniZpetuser() {
     if (tahZpet.empty()) return;

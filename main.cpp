@@ -8,6 +8,7 @@
 #include <thread>
 #include <mutex>
 #include <atomic>
+#include <memory>
 #include <time.h>
 #include <SDL/SDL.h>
 #include "sachovnice.h"
@@ -30,12 +31,15 @@ int main(int argc, char** argv)
 
 
     Menu Body;
-    char hodnota[20];
+    char hodnota[20] = {};
+    char stavHry[64] = {};
+    Menu Stav;
 
 	Sachovnice s;
 	std::thread aiVlakno;
 	std::mutex aiVysledekMutex;
 	Tah aiVysledek = {};
+	StatistikyHledani aiStatistiky;
 	std::atomic<bool> aiPremysli(false);
 	std::atomic<bool> aiHotovo(false);
 	tahujuzpet.pridej(new Tlacitko("tah zpet",[&](){
@@ -50,24 +54,36 @@ int main(int argc, char** argv)
 
 	Body.pridej(new Tlacitko(hodnota,[&](){
 	}));
+	Stav.pridej(new Tlacitko(stavHry, [](){}));
 	srand(time(NULL));
 	while(1)
 	{
 
-        if (s.barvicka == CERNAF && !aiPremysli && !aiHotovo) {
+        if (s.barvicka == CERNAF && !aiPremysli && !aiHotovo && !s.jeKonecHry()) {
 			aiPremysli = true;
-			aiVlakno = std::thread([&]() {
-				Sachovnice hledani(s, true);
-				Tah tah = hledani.najdiTahRobota();
+			std::shared_ptr<Sachovnice> hledani(new Sachovnice(s, true));
+			aiVlakno = std::thread([&, hledani]() {
+				Tah tah = hledani->najdiTahRobota();
 				std::lock_guard<std::mutex> zamyk(aiVysledekMutex);
 				aiVysledek = tah;
+				aiStatistiky = hledani->statistiky;
 				aiHotovo = true;
 			});
 		}
 		if (aiHotovo) {
 			if (aiVlakno.joinable()) aiVlakno.join();
 			Tah tah;
-			{ std::lock_guard<std::mutex> zamyk(aiVysledekMutex); tah = aiVysledek; }
+			StatistikyHledani statistiky;
+			{
+				std::lock_guard<std::mutex> zamyk(aiVysledekMutex);
+				tah = aiVysledek;
+				statistiky = aiStatistiky;
+			}
+			printf("Hledani: hloubka %d, pozice %llu, cas %.1f ms, pozice/s %.0f, tabulka %llu, pracovnici %u%s\n",
+				statistiky.dokoncenaHloubka, (unsigned long long)statistiky.pocetPozic, statistiky.casMs,
+				statistiky.casMs > 0 ? statistiky.pocetPozic * 1000.0 / statistiky.casMs : 0,
+				(unsigned long long)statistiky.zasahyTabulky, statistiky.pocetPracovniku,
+				statistiky.zKnihy ? ", kniha" : "");
 			if (tah.fromX >= 0 && tah.fromX < 8)
 				s.pohni(tah.fromY, tah.fromX, tah.toY, tah.toX, tah.promoceTyp);
 			aiHotovo = false;
@@ -92,6 +108,8 @@ int main(int argc, char** argv)
 		f.kresli(1200,300,1670,400);
 		tahujuzpet.kresli(1200,450,1670,550);
 		Body.kresli(1200,600,1670,750);
+        snprintf(stavHry, sizeof(stavHry), "%s", s.textKonceHry());
+        if (stavHry[0]) Stav.kresli(1200,800,1870,900);
 		/* konec kresleni */
 		obrazovka->aktualizuj();
 		
@@ -100,9 +118,13 @@ int main(int argc, char** argv)
 		{
 			switch(event.type)
 			{
+			case SDL_QUIT:
+				if (aiVlakno.joinable()) aiVlakno.join();
+				SDL_Quit();
+				return 0;
 			case SDL_MOUSEBUTTONDOWN:
 
-                .
+
 				if (aiPremysli) break;
                 if(1199<event.button.x && event.button.x < 1671 && 450 < event.button.y && event.button.y < 550)
 				{
