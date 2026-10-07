@@ -1,0 +1,10 @@
+nazev,opakovani,hloubka,pocetPozic,casMs,poziceZaSekundu,zasahyTabulky,pracovnici,hodnota,tah,prodlouzeni,ticheSachy,odriznuti,rezim,pvsPokusy,pvsOpakovani,qJenBrani,odhadyVymen,zaporneVymeny
+zahajeni,1,4,2150,108.313,19850,191,1,0,g1f3,5,5,430,nove,970,11,132,0,0
+zahajeni,2,4,2150,108.280,19856,191,1,0,g1f3,5,5,430,nove,970,11,132,0,0
+zahajeni,3,4,2150,106.559,20177,191,1,0,g1f3,5,5,430,nove,970,11,132,0,0
+stredniHra,1,4,36386,1584.211,22968,421,1,0,b1c3,957,346,1579,nove,2769,46,21892,0,0
+stredniHra,2,4,36386,1681.833,21635,421,1,0,b1c3,957,346,1579,nove,2769,46,21892,0,0
+stredniHra,3,4,36386,1611.592,22578,421,1,0,b1c3,957,346,1579,nove,2769,46,21892,0,0
+koncovka,1,4,673,6.801,98953,41,1,150,d5d6,41,12,120,nove,205,11,101,0,0
+koncovka,2,4,673,5.368,125370,41,1,150,d5d6,41,12,120,nove,205,11,101,0,0
+koncovka,3,4,673,5.911,113861,41,1,150,d5d6,41,12,120,nove,205,11,101,0,0

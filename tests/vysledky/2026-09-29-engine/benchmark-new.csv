@@ -1,0 +1,10 @@
+nazev,opakovani,hloubka,pocetPozic,casMs,poziceZaSekundu,zasahyTabulky,pracovnici,hodnota,tah,prodlouzeni,ticheSachy,odriznuti,rezim,pvsPokusy,pvsOpakovani,qJenBrani,odhadyVymen,zaporneVymeny,aspirace,failLow,failHigh,mezeMatu,postihy
+zahajeni,1,4,2092,54.383,38468,191,1,0,g1f3,5,3,430,nove,949,11,107,0,0,1,0,0,0,37
+stredniHra,1,4,36318,874.869,41512,401,1,0,b1c3,947,383,1640,nove,2805,47,21828,0,0,1,0,0,0,115
+koncovka,1,4,655,2.860,229041,41,1,150,d5d6,41,12,122,nove,192,10,95,0,0,1,0,0,0,3
+zahajeni,2,4,2092,53.130,39375,191,1,0,g1f3,5,3,430,nove,949,11,107,0,0,1,0,0,0,37
+stredniHra,2,4,36318,954.305,38057,401,1,0,b1c3,947,383,1640,nove,2805,47,21828,0,0,1,0,0,0,115
+koncovka,2,4,655,3.749,174728,41,1,150,d5d6,41,12,122,nove,192,10,95,0,0,1,0,0,0,3
+zahajeni,3,4,2092,77.306,27061,191,1,0,g1f3,5,3,430,nove,949,11,107,0,0,1,0,0,0,37
+stredniHra,3,4,36318,1252.327,29000,401,1,0,b1c3,947,383,1640,nove,2805,47,21828,0,0,1,0,0,0,115
+koncovka,3,4,655,5.166,126790,41,1,150,d5d6,41,12,122,nove,192,10,95,0,0,1,0,0,0,3

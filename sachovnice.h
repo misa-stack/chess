@@ -8,6 +8,7 @@
 #include <chrono>
 #include <thread>
 #include <memory>
+#include <atomic>
 #include "tabulka.h"
 
 class Figurka;
@@ -31,6 +32,7 @@ struct Tah {
     int predchoziPocetTahu;
     int predchoziPolotahy; // fifty-move halfmove clock before this move
     bool davaSach;
+    int skupinaRazeni;
 };
 
 struct NastaveniHodnoceni {
@@ -40,6 +42,19 @@ struct NastaveniHodnoceni {
     double pohyblivostDamy = 1.0;
     double koncovky = 1.0;
     double zonaDamy = 1.0;
+    double pozicni = 1.0;
+};
+
+struct NastaveniHledani {
+    bool hlavniVarianta = true; // PVS; vypnuti slouzi pro srovnavaci testy
+    bool rychlaQuiescence = true;
+    bool razeniVymen = false; // experimentalni SEE, zapnout az podle mereni
+    bool aspirace = true; // uzke okno kolem minule hloubky, pri selhani znovu cele
+    int oknoAspirace = 80; // pocatecni polomer v centipesacich
+    bool zapornaHistorie = true; // mene uspesne tiche tahy se zkouseji pozdeji
+    bool mezeMatu = true; // nehledej mat, ktery nemuze zlepsit znamou mez
+    bool protitahy = true; // zapamatovana ticha odpoved na souperuv tah
+    bool bezEvaluaceVSachu = true; // stand-pat v sachu stejne nelze pouzit
 };
 
 struct StatistikyHledani {
@@ -53,6 +68,26 @@ struct StatistikyHledani {
     Uint64 prodlouzeni = 0;
     Uint64 ticheSachy = 0;
     Uint64 odriznuti = 0;
+    Uint64 pvsPokusy = 0;
+    Uint64 pvsOpakovani = 0;
+    Uint64 qJenBrani = 0;
+    Uint64 odhadyVymen = 0;
+    Uint64 zaporneVymeny = 0;
+    Uint64 aspiracniPokusy = 0;
+    Uint64 aspiraceDolni = 0;
+    Uint64 aspiraceHorni = 0;
+    Uint64 odriznutiMatem = 0;
+    Uint64 postihyHistorie = 0;
+    unsigned kandidatiKnihy = 0;
+    Uint64 zasahyProtitahu = 0;
+    Uint64 vynechaneEvaluace = 0;
+};
+
+// Sdilene pouze po dobu jednoho externiho (napr. UCI) hledani.
+struct RizeniHledani {
+    std::atomic<bool> stop{false};
+    std::atomic<Uint64> uzly{0};
+    Uint64 limitUzlu = 0; // nemenny po spusteni pracovniku, 0 = bez limitu
 };
 
 class Sachovnice
@@ -93,20 +128,27 @@ public:
     bool jeSach(int barvaKrale);
     void robot();
 
-    Tah najdiTahRobota(int casNaTahMs = 4000, int maxHloubka = 32, unsigned maxPracovniku = 0, bool pouzijKnihu = true);
+    Tah najdiTahRobota(int casNaTahMs = 8000, int maxHloubka = 32, unsigned maxPracovniku = 0,
+                      bool pouzijKnihu = true, const std::vector<Tah>* povoleneTahy = NULL);
+    std::shared_ptr<RizeniHledani> rizeniHledani;
     StatistikyHledani statistiky;
     std::vector<StatistikyHledani> prubehHledani;
     NastaveniHodnoceni nastaveni;
+    NastaveniHledani nastaveniHledani;
     void pohni(int fromY, int fromX, int toY, int toX, int promoceTyp = 4);
     void nastavPromoci(int typ);
     int hodnotaTahu;
     int hodnotaSachovnice();
     int statickeHodnoceni();
+    double pozicniHodnoceni(double faze) const;
     int negaMax(int hloubka, int alpha, int beta, int barva, int vzdalenost = 0, int zbyvaProdlouzeni = 1);
     int quiescence(int alpha, int beta, int barva, int ply, int qHloubka = 0);
     void seradTahy(std::vector<Tah>& tahy, int vzdalenost, const Hashtable* zaznam = NULL);
+    int odhadVymeny(const Tah& tah);
     std::vector<Tah> generujTahy(int barva, bool jenBrani = false);
+    bool maLegalniTah(int barva);
     bool tahZOteviraciKnihy(Tah& tah) const;
+    std::vector<Tah> tahyZOteviraciKnihy() const;
     bool doselCas() const;
     void tahniZpetuser();
     bool jeMat(int barvaKrale);
@@ -141,8 +183,10 @@ private:
 
     int killer[128][2] = {};
     int historieTahu[2][64][64] = {};
+    int protitahy[12][64] = {}; // typ souperovy figurky, cil jejiho posledniho tahu
     void ulozDobryTah(const Tah& tah, int hloubka, int vzdalenost);
     bool davaTahSach(const Tah& tah);
+    bool konecNaUzlu();
 
     Figurka* kopieFigurky(const Figurka* figurka, bool nactiGrafiku) const;
     double fazeHry() const; // 1 = opening/middlegame, 0 = endgame

@@ -23,6 +23,37 @@ ruzna mista pro upravy. Vysledne hodnoceni sachovnice se nasobi 10 a zaokrouhli;
 pesak v zahajeni tedy odpovida 100 bodum. Bonus 0.35 odpovida 3.5 bodu pred
 zaokrouhlenim cele pozice.
 
+## Pozicni souhra a pohyblivost
+
+`pozicni.cpp` pridava spolecne hodnoceni pozice k existujicim tabulkam figurek.
+Vaha `NastaveniHodnoceni::pozicni` je standardne 1; nula presne vypne tuto
+novou slozku. Vaha je soucasti klice transpozicni tabulky i kopii pro hledani.
+
+- Kone a strelci dostavaji bonus za dostupna pole bez utoku souperova pesaka.
+  Vlastni figurky se nepocitaji jako cil tahu, cizi figurka ukonci diagonalni
+  paprsek. Jde o geometrickou mobilitu, nikoli seznam legalnich tahu: vazby
+  a utoky ostatnich figurek zde nejsou filtrovany.
+- Kontrola d4/e4/d5/e5 pesaky, koni a strelci ma bonus nejvyse za dva utoky
+  na pole. Kryti vlastni figurky se take pocita. Bonus zeslabuje v koncovce.
+- Strelec ma penaltu za vlastni pesaky na stejne barve poli, jejichz postup
+  blokuje dalsi pesak. Pesaci na sloupcich c az f maji dvojnasobnou vahu.
+- Veze na stejne rade nebo sloupci bez prekazky dostavaji bonus za spojeni,
+  kazda viditelna dvojice pouze jednou. Bonus roste v koncovce.
+
+Vsechny vahy plynule prechazeji mezi stredni hrou a koncovkou. Funkce nemeni
+desku a nealokuje pamet. Koeficienty jsou heuristicke; regresni testy overuji
+chovani a symetrii, nikoli zvyseni Elo. Posledni volitelny parametr `ladeni`
+nastavuje tuto vahu, napr. `make ladeni LADENI_ARGS="1 50 80 3 1 1 1 1 1 1 0"`
+porovna vypnutou slozku proti vychozimu nastaveni; `grid` ji zahrnuje take.
+
+Overeni: `make test-release` proslo s 323875 kontrolami (149 novych), stejne
+jako testy s AddressSanitizer a UndefinedBehaviorSanitizer vcetne kontroly
+uniku pameti. Takticka sada vyresila 24/24 pozic v hloubce 4 i pri 250 ms,
+se zapnutym i vypnutym SEE. Sestaveni `make all release` proslo. Kratky
+benchmark hloubky 3 mel podobnou propustnost v zahajeni a stredni hre;
+u pesakove koncovky klesla z priblizne 228 na 193 tisic pozic/s. Toto male
+mereni ani takticka sada neprokazuji zmenu herni sily.
+
 ## Pesaci
 
 V `Pesak::hodnotaPesaku` jsou `bonusVedle`, `bonusKryty`, `bonusPred`,
@@ -166,7 +197,7 @@ ulozene pozice; pri cteni ji prepocita pro aktualni hloubku od korene.
 ## Pracovnici
 
 `najdiTahRobota(casNaTahMs, maxHloubka, maxPracovniku, pouzijKnihu)` ma
-vychozi hodnoty 4000 ms, 32, automaticky pocet pracovniku a zapnutou knihu.
+vychozi hodnoty 8000 ms, 32, automaticky pocet pracovniku a zapnutou knihu.
 Pracovnici a jejich kopie sachovnice vzniknou jednou pro cely tah. Mezi
 hloubkami cekaji na podminkove promenne a zachovavaji transpozicni tabulku.
 Stejny korenovy tah zustava stejnemu pracovnikovi, aby vyuzil naucene poradi tahu.
@@ -180,14 +211,12 @@ narocnejsi vetvi pracovat dele nez ostatni.
 
 ## Dalsi hledani a oteviraci kniha
 
-`kniha.cpp` obsahuje 13 legalne overovanych variant: italskou, sicilskou,
-spanelskou, videnskou, francouzskou, Caro-Kann, ruskou, damin gambit,
-londyn, Nimcovice, kralovskou indickou, anglickou a transpozici z Nf3.
-Pri prvnim pouziti se kazdy tah overi stejnym legalnim generatorem jako hra.
-Klic obsahuje figurky, barvu na tahu, prava rosady a en passant; nezavisi
-na `tahZpet`, ktery kopie pro AI nema. Pri vice pokracovanich rozhoduje
-poradi variant. Je to mala rucni kniha vyvojovych tahu, ne statisticky
-overena databaze zahajeni.
+`kniha.cpp` zachovava 105 rucnich variant. `lichess.cpp` navic pouziva
+cely Lichess dataset 3815 linii ve vestavenem indexu. V koreni se vsechny
+knihovni kandidaty zkouseji drive, ale zadny legalni tah se nezahazuje
+a o vysledku rozhoduje vlastni hledani. `zKnihy` znamena clenstvi
+vybraneho tahu v knize, nikoliv preskoceni hledani. Rozsah, transpozice,
+zdroje a reprodukovatelny import popisuje [OTEVRENI.md](OTEVRENI.md).
 
 `seradTahy` prednostne zkousi tah z tabulky, promoce, brani podle hodnoty
 obetovane a brane figurky a sachy. Tiche tahy pouzivaji dva killer tahy
@@ -247,8 +276,9 @@ vzdalenosti matu funguje i pri pouziti vysledku v dalsim tahu.
 ## Ladeni vah a self-play
 
 Zakladni cesky pojmenovane hodnoty zustavaji u kazde figurky. Nastaveni
-`s.nastaveni` umoznuje merit sest nasobku: nove slabiny pesaku, aktivitu
-vezi, oporne body konu, mobilitu damy, nove koncovkove cleny a zonu damy.
+`s.nastaveni` umoznuje merit sedm nasobku: nove slabiny pesaku, aktivitu
+vezi, oporne body konu, mobilitu damy, nove koncovkove cleny, zonu damy
+a pozicni souhru a pohyblivost.
 Vychozi nasobky jsou 1. Efektivni penalta zony je
 `Kralovna::penaltaZonaDamy * nastaveni.zonaDamy`, tedy vychozich 0.35.
 Material, puvodni tabulky a stare bonusy se timto hromadne nemení.
@@ -260,7 +290,7 @@ make ladeni LADENI_ARGS="4 100 160 3 grid"
 ```
 
 Argumenty: pocet paru, ms na tah, limit polotahu, maximalni hloubka,
-pak sest nasobku (0 az 4). Kandidat hraje proti vychozimu nastaveni,
+pak az sedm nasobku (0 az 4, vynechane maji hodnotu 1). Kandidat hraje proti vychozimu nastaveni,
 kazdou pozici jednou bilymi a jednou cernymi, s jednim pracovnikem,
 pevnym seedem, vypnutou knihou a prazdnou tabulkou na zacatku partie.
 Pozice stridaji dve zahajeni, pesakovou a vezovou koncovku. `grid` po jednom
@@ -319,3 +349,259 @@ a vlivu casovani. Vychozi nasobky proto zustaly 1; ani vysledek mobility
 3:1 neni dostatecny duvod zmenit vychozi hodnotu. Jde o provedene prvni
 ladeni a kontrolu funkcnosti, nikoliv o dokoncene statisticke naladeni
 vsech jednotlivych konstant a tabulek.
+
+## Rychlejsi hledani 2026-09-20
+
+`NastaveniHledani` zapina dve optimalizace, ktere nemeni vahy figurek:
+
+- `hlavniVarianta`: principal-variation search (PVS). Prvni tah se hleda
+  s celym oknem alpha/beta. Dalsi tahy nejprve s nulovym oknem zjisti,
+  zda prekroci alpha. Pokud vysledek lezi mezi alpha a beta, tah se znovu
+  prohleda s celym oknem. Beta odriznuti dalsi opakovani nepotrebuje.
+  Timeout pri kteremkoli pruchodu vrati tah zpet a zahodi rozpracovanou
+  hloubku stejne jako dosud. Hloubka ani pravidla prodlouzeni se nemeni.
+- `rychlaQuiescence`: mimo sach se od druheho uzlu quiescence generuji
+  primo jen brani, en passant a vsechny promoce. Pokud zadne nejsou,
+  `maLegalniTah` overi existenci alespon jednoho legalniho tahu pred
+  stand-pat. Prazdny seznam brani tedy neznamena pat. V sachu a v prvnim
+  uzlu quiescence se nadale generuji vsechny legalni tahy.
+
+Prepinace se kopiruji do pracovniku. Nesouvisi s hodnotami figurek a
+nevstupuji do klice tabulky, protoze oba postupy hledaji stejne skore.
+Pro srovnani benchmark vzdy vytvori novou pozici s prazdnou tabulkou.
+CSV nove obsahuje `pvsPokusy`, `pvsOpakovani` a `qJenBrani`; druha hodnota
+pocita opakovane prohledani po uspesnem nulovem okne, treti uzly s primym
+generovanim brani. Statistiky zahrnuji i pripadnou nedokoncenou hloubku.
+
+```sh
+make benchmark BENCH_ARGS="4 10000 1 3 puvodni"
+make benchmark BENCH_ARGS="4 10000 1 3 nove"
+```
+
+Posledni volitelny argument muze byt `puvodni` (obe zmeny vypnuty), `pvs`,
+`quiescence` nebo `nove` (obe zapnuty, vychozi stav). Jde o srovnani v
+jednom sestaveni se stejnou evaluaci. Testy porovnavaji cele skore i meze
+nuloveho okna na deviti pozicich vcetne brani, promoce, en passant,
+pesakovych koncovek a matu; samostatne overuji pat a pozici bez brani.
+Puvodni perft, testy pracovniku a timeoutu zustavaji soucasti `make test-release`.
+
+Mereni 2026-09-20, release `-O2`, jedno vlakno, hloubka 4, bez knihy:
+median casu ze tri behu, ve vsech dosazena cela hloubka a shodne skore
+i vybrany tah mezi obema rezimy:
+
+| Pozice | Puvodni uzly | Nove uzly | Puvodni cas | Novy cas | Tah |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Zahajeni | 2155 | 2150 | 49.799 ms | 49.115 ms | g1f3 |
+| Stredni hra | 61591 | 36386 | 1617.008 ms | 748.408 ms | b1c3 |
+| Koncovka | 684 | 673 | 2.917 ms | 2.672 ms | d5d6 |
+
+Stredni hra byla v tomto testu priblizne 2.16x rychlejsi. Ostatni pozice
+maji mensi zisk a kratke casy vice kolisaji. Jde o zrychleni konkretniho
+hledani, ne o zmereny narust Elo.
+
+Overeni teto upravy: prosly `make test-release`, AddressSanitizer,
+UndefinedBehaviorSanitizer i kontrola uniku pameti. Sanitizery byly spusteny
+mimo sandbox, protoze LeakSanitizer pod jeho ptrace omezenim nemuze dokoncit
+kontrolu. `make release` sestavil aktualni `program-release`.
+
+## Experimentalni razeni vymen a srovnavaci sady 2026-09-21
+
+`NastaveniHledani::razeniVymen` je zatim **false**. Zapnuti pouzije
+`Sachovnice::odhadVymeny()` z `vymeny.cpp` jen pro poradi tahu.
+Material zustava v souborech figurek; odhad vola `hodnotaMaterialu(faze)`
+se stejnou fazi po celou vymenu a vraci body jako evaluace (pesak MG = 100).
+Hodnoty ani vahy hodnoceni se kvuli experimentu nemeni.
+
+Odhad postupne hleda nejlevnejsiho legalniho utocnika na cilove pole.
+Po kazdem brani znovu vidi odkryte rady, testuje vazby a legalitu brani
+kralem. En passant odstrani pesaka z vedlejsiho pole. Prvni promoce
+respektuje zvoleny typ, pozdejsi pesak bere s promoci na damu. Vratny
+pruchod dovoli obema stranam dalsi vymenu odmitnout. Jde o materialni
+heuristiku: nehleda mezitahy, vsechny stejne drahe utocniky ani matove
+kombinace. Ani zaporny odhad proto nesmi zahodit legalni tah.
+Docasne se meni jen pole ukazatelu na figurky, ktere se cele obnovi;
+hash, historie, vlastnictvi figurek, rosady a pocitadla zustavaji stejne.
+
+Skupiny tahu pri zapnuti: tah z TT, promoce, neztratova brani, ostatni
+sachy, tiche tahy s killer/history prioritou, ztratova brani bez sachu.
+Uvnitr skupiny zustava puvodni priorita. Alpha/beta, prodlouzeni,
+quiescence i vyhodnoceni pozice pouzivaji stejna pravidla jako reference.
+`odhadyVymen` a `zaporneVymeny` scitaji koren i pracovniky vcetne
+nedokoncene iterace. Vypnuty prepinac zachova puvodni poradi.
+
+`tests/taktika.txt` obsahuje 24 rucne popsanych pozic: 12 motivu a jejich
+barevna zrcadla. Kazdy radek ma `id|FEN|pripustne tahy|oduvodneni`.
+Promoce v zapisu tahu maji koncovku `q`, `r`, `b` nebo `n`. Runner pro
+kazdou pozici a obe nastaveni vytvori prazdnou cache, hleda do hloubky 4
+(pojistny limit 30 sekund) a potom samostatne 250 ms. Dokazany mat muze
+iterace ukoncit drive. CSV uklada tah, skore, uzly, cas, dokoncenou
+hloubku, uspesnost a pocitadla SEE. Jiny tah ve stejne hloubce se overi
+samostatnym referencnim hledanim s plnym oknem; shoda pouhe vracene meze
+nestaci. Neshoda skore, neoverena alternativa, nedokoncena pevna hloubka
+nebo ztrata drive vyreseneho prikladu vraci kod 2. Zbyvajici neresene
+pozice reference i kandidata zustavaji viditelne ve vysledcich.
+
+```sh
+make test-release
+make taktika
+make benchmark BENCH_ARGS="4 10000 1 3 nove"
+make benchmark BENCH_ARGS="4 10000 1 3 vymeny"
+make ladeni LADENI_ARGS="souboj 50 240"
+```
+
+`ladeni souboj [casMs=50] [polotahy=240] [soubor=tests/zahajeni.txt]`
+zachovava puvodni rezim ladeni vah. Nova sada ma koncove pozice vsech
+13 puvodnich variant knihy a prefixy prvnich sesti polotahu u prvnich sedmi variant.
+Pred merenim overi vsech 20 ruznych pozic legalnim prehranim zahajeni
+a porovnanim FEN. Kazde zahajeni se hraje s obema barvami kandidata.
+Oba hraci maji PVS, rychlou quiescence, stejne vychozi vahy, hloubku
+nejvyse 32, jednoho pracovnika, vypnutou knihu a vlastni 16MiB TT.
+Cache zustava mezi tahy jedne partie; dalsi partie zacina s prazdnou.
+Kazdy tah se legalne prehraje na obou deskach a overi se shoda FEN,
+hashe a cele historie. CSV uklada nastaveni, zahajeni, vsechny tahy
+s metrikami a konec partie; nedohrane partie se nezameni za remizy.
+
+Statistika pouziva prumer skore celeho barevne prohozeneho paru.
+Konzervativni 95% Hoeffdingovy meze jsou
+`prumer +/- sqrt(log(40)/(2*pocetParu))`, omezene na [0,1].
+Predpokladaji nezavisle pary; pevna, pribuzna zahajeni a jediny kratky
+pilot omezuji zobecnitelnost na jine pozice a casove kontroly. Nejde
+o zmerene Elo. Nedohrany par do odhadu nevstupuje a automaticky zabrani
+schvaleni vychoziho zapnuti. Herni podminka vyzaduje vsech 20 uplnych
+paru a dolni mez nad 0.5; soucasne museji projit pravidla, perft,
+obnova stavu, sanitizery a taktika bez regrese. Runner sam prepinac
+nikdy nemeni.
+
+Overeni teto upravy: 321667 kontrol v release i s ASan/UBSan/LSan,
+vcetne perft 197281 (start, hloubka 4) a 97862 (Kiwipete, hloubka 3).
+Vsech 24 taktickych pozic vyresila reference i kandidat v obou rezimech;
+v pevne hloubce se shodovala skore a nebyla zadna regrese.
+Sanitizery dokoncily kontrolu mimo sandbox kvuli omezeni ptrace pro LSan.
+Sestavil se take `program-release`.
+
+Median ze tri release behu, hloubka 4, jeden pracovnik, bez knihy:
+
+| Pozice | Reference uzly | SEE uzly | Reference cas | SEE cas | Tah |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Zahajeni | 2150 | 2119 | 108.280 ms | 111.395 ms | g1f3 |
+| Stredni hra | 36386 | 15657 | 1611.592 ms | 874.192 ms | b1c3 |
+| Koncovka | 673 | 673 | 5.911 ms | 4.980 ms | d5d6 |
+
+Tah i skore zustaly shodne. SEE ve stredni hre usetrilo asi 57 % uzlu
+a 46 % casu, ale v zahajeni samotny vypocet odhadu prevazil uspory.
+Kratke casy koncovky kolisaji; z techto tri pozic nelze odvozovat obecny
+narust sily. Surova data, prikazy a otisky presnych zdroju jsou v
+[`tests/vysledky/2026-09-21-see`](tests/vysledky/2026-09-21-see/README.md).
+
+Pilot 40 partii skoncil z pohledu SEE kandidata: **17 vyher, 10 proher,
+12 remiz a 1 nedohrana partie**. Vsech 3291 odehranych tahu proslo
+kontrolou legality a shody obou desek. Devatenact uplnych paru dalo
+skore 57.89 % a konzervativni 95% interval **26.74 % az 89.05 %**.
+Interval zahrnuje 50 % a jeden par nebyl dohran. Podminka pro vychozi
+zapnuti tedy splnena neni a `razeniVymen` zustava **false**.
+Vyssi pocet vyher v tomto malem pilotu sam o sobe neprokazuje vyssi silu.
+
+## Aktivnejsi hra 2026-09-22
+
+`pozicni.cpp` zvysuje stredohrovou odmenu bezpecne pohyblivosti jezdce
+z 0.35 na 0.45 a strelce z 0.30 na 0.40 za pole. Koncovkove vahy
+zustavaji stejne. Novy bonus odmenuje nejmene dve tezke nebo lehke
+figurky, ktere geometricky napadaji okoli souperova krale. Pocita kazdou
+figurku jednou, nejvyse tri zasazena pole na figurku a respektuje
+blokujici kameny. Utocnik napadeny nepratelskym pesakem se nepocita.
+Samotna vysunuta dama tedy tento bonus nedostane.
+
+Bonus je nejvyse 80 centipesaku pri plne stredohrove fazi a plynule
+mizi v koncovce. Uplatnuje se symetricky pro obe barvy v existujici
+pozicni slozce; jeji nulova vaha vypne i tento bonus. Material, legalita,
+hodnoceni matu a takticky pruzkum zustavaji zachovane. Jde o vedomou
+zmenu herniho stylu, nikoliv o zmereny narust Elo. Geometricky tlak neni
+dukaz legalni kombinace a nerozlisuje vsechny vazby.
+
+Regresni testy overuji souhru, blokady, utocnika napadeneho pesakem,
+barevnou symetrii, koncovku a nemennost stavu. Rozsireni knihy podle
+prvniho tahu a validovane zameny poradi popisuje `OTEVRENI.md`.
+
+## Vlastni hledani podle studia Stockfish 2026-09-29
+
+Referencni repozitar je uzivatelem zadany
+[stockfish-nnue.wasm](https://github.com/lichess-org/stockfish-nnue.wasm/tree/5bfd5b7316ac889e04e7d5d60d5c182c2f4d9d27),
+revize `5bfd5b7316ac889e04e7d5d60d5c182c2f4d9d27` z 2021-08-21.
+Studovali jsme principy v `src/search.cpp`: aspiration windows,
+postihy neuspesnych tichych tahu a mate distance pruning.
+Implementace v `sachovnice.cpp` je vlastni, prizpusobena zdejsimu
+negamaxu a pracovnikum. Program nepouziva Stockfish executable,
+WebAssembly, jeho NNUE vahy ani zkopirovane implementacni bloky.
+Hodnoceni figurek a agresivnejsi pozicni bonusy zustavaji vlastni.
+
+- `aspirace`: od hloubky 4 hleda kazdy pracovnik kolem sveho maxima
+  z minule dokoncene hloubky. Vychozi polomer `oknoAspirace` je 80 cp.
+  Pri fail-low/high se polomer zvetsi ctyrikrat az na cele okno.
+  Kazdy pokus zachovava plnou hloubku. Nedokoncene opakovani zahodi
+  vysledky cele nove iterace; nesmi nahradit posledni dokonceny tah.
+- `zapornaHistorie`: po beta odriznuti tichym tahem snizi poradi drive
+  vyzkousenych neuspesnych tichych tahu. Historie zustava omezena na
+  +/-16000. Brani, promoce a sachy nedostavaji tuto penaltu.
+- `mezeMatu`: zuzi okno podle nejkratsi mozne vzdalenosti matu a
+  zastavi vetev, ktera uz nemuze zlepsit znamou mez. Skore matu a
+  jeho normalizace v transpozicni tabulce se nemeni.
+
+Vsechny tri prepinace jsou standardne zapnute a lze je samostatne
+vypnout pro srovnani. Nemeni hodnotici funkci ani zamyslene vysledne
+skore pri plne dokoncene hloubce, proto nepotrebuji jiny klic TT.
+Experiment SEE zustava vypnuty. Parametr `casNaTahMs` opet urcuje
+skutecny limit; predchozi kod jej ignoroval a vzdy pouzil 8000 ms.
+Normalni hra ma nadale vychozich 8000 ms, testy mohou zadat jiny limit.
+
+```sh
+make test-release test-openings test-engine
+make taktika                          # nove hledani proti referenci
+make taktika TAKTIKA_ARGS="tests/taktika.txt see"
+make benchmark BENCH_ARGS="4 30000 1 3 reference"
+make benchmark BENCH_ARGS="4 30000 1 3 nove"
+```
+
+`test-engine` porovnava uplna skore a nezavisle overuje vybrany tah
+na sesti pozicich s jednim a tremi pracovniky, vcetne matu, en passant,
+promoce a koncovky. Polomer 1 cp vynuti oba smery opakovani. Zkousi
+timeout, nulovy rozpocet a bezpecne meze matu. Statistiky nove obsahuji
+`aspiracniPokusy`, `aspiraceDolni`, `aspiraceHorni`, `odriznutiMatem`
+a `postihyHistorie`; benchmark je uklada do CSV.
+
+Data a vysledky teto revize jsou v
+[tests/vysledky/2026-09-29-engine](tests/vysledky/2026-09-29-engine/README.md).
+
+## Pracovnici a dalsi hledani 2026-10-01
+
+Pocet pracovniku lze menit v `main.cpp` pres `AI_PRACOVNICI`, argumentem
+`--threads` a v externim GUI pres UCI volbu `Threads`. Pouziti a protokol
+popisuje [UCI.md](UCI.md). Sdilena transpozicni tabulka ma 64 oddelenych
+zamku podle kosiku a atomickou generaci: nezavisle kosiky uz necekaji
+na jeden globalni zamek. Cely zaznam zustava chraneny pred datovymi zavody.
+
+Ze stejne referencni revize Stockfish byly studovany jeste protitahy
+(`src/movepick.cpp`) a vynechani stand-pat evaluace v sachu
+(`src/search.cpp`). Vlastni implementace:
+
+- `protitahy`: tichou odpoved, ktera zpusobila beta odriznuti, uklada podle
+  souperovy figurky a ciloveho pole. Pri dalsim razeni ji uprednostni
+  za killer tahy. Prohledava stale pouze legalne vygenerovane tahy.
+- `bezEvaluaceVSachu`: v quiescenci vynecha statickou evaluaci uzlu v sachu,
+  kde se stand-pat stejne nesmi pouzit. Unikove tahy se normalne hledaji.
+
+Oba prepinace jsou zapnute. Pocitadla `zasahyProtitahu` a `vynechaneEvaluace`
+ukazuji jejich pouziti. Rezim benchmarku `predchozi` vypina jen tyto dve
+novinky, ponechava aspirace/PVS/historii/meze matu; vsechny rezimy pouzivaji
+soucasnou tabulku se 64 zamky. Toto srovnani tedy neizoluje zmenu zamykani.
+
+Test enginu porovnava skore a vybrane tahy pro 1/2/3/7 pracovniku; dale
+overuje automatiku, 4/256 a omezeni poctem legalnich tahu. Soubezny test
+tabulky provadi 56000 operaci osmi pracovniky, vcetne kolizi a resetu.
+UCI pridava sdileny atomicky stop signal a uzlovy limit do vsech kopii
+pracovnich pozic. Kontrola se provadi i v quiescenci, aby `stop` reagoval
+behem taktickych vymen.
+
+Vysledky testu, sanitizeru a orientacniho srovnani jsou v
+[tests/vysledky/2026-10-01-uci](tests/vysledky/2026-10-01-uci/README.md).
+Kratky benchmark ukazuje smiseny vliv protitahu podle poctu pracovniku;
+nejde o prokazany narust Elo ani univerzalni zrychleni.

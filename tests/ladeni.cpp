@@ -1,4 +1,5 @@
 #include "pozice.h"
+#include "souboj.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
@@ -34,6 +35,7 @@ static void nastav(NastaveniHodnoceni& n, int index, double hodnota)
 		case 3: n.pohyblivostDamy = hodnota; break;
 		case 4: n.koncovky = hodnota; break;
 		case 5: n.zonaDamy = hodnota; break;
+		case 6: n.pozicni = hodnota; break;
 	}
 }
 
@@ -85,15 +87,20 @@ static void zapas(const char* jmeno, const NastaveniHodnoceni& kandidat, int par
 int main(int argc, char** argv)
 {
 	try {
-		if (argc > 11) throw std::runtime_error("ladeni [pary=4] [casMs=100] [polotahy=160] [hloubka=3] [pesaci=1|grid] [veze=1] [kone=1] [mobilita=1] [koncovky=1] [zona=1]");
+		if (argc > 1 && !strcmp(argv[1], "souboj")) {
+			if (argc > 5) throw std::runtime_error("ladeni souboj [casMs=50] [polotahy=240] [zahajeni=tests/zahajeni.txt]");
+			return souboj(argc > 2 ? kladne(argv[2]) : 50, argc > 3 ? kladne(argv[3]) : 240,
+				argc > 4 ? argv[4] : "tests/zahajeni.txt");
+		}
+		if (argc > 12) throw std::runtime_error("ladeni [pary=4] [casMs=100] [polotahy=160] [hloubka=3] [pesaci=1|grid] [veze=1] [kone=1] [mobilita=1] [koncovky=1] [zona=1] [pozicni=1]");
 		int pary = argc > 1 ? kladne(argv[1]) : 4;
 		int cas = argc > 2 ? kladne(argv[2]) : 100;
 		int limit = argc > 3 ? kladne(argv[3]) : 160;
 		int hloubka = argc > 4 ? kladne(argv[4]) : 3;
 		printf("kandidat,par,barva,vysledek,polotahy,nedokonceneHloubky,tahy\n");
 		if (argc == 6 && !strcmp(argv[5], "grid")) {
-			const char* nazvy[] = {"pesaci", "veze", "kone", "mobilita", "koncovky", "zona"};
-			for (int i = 0; i < 6; i++) for (double hodnota : {0.5, 1.5}) {
+			const char* nazvy[] = {"pesaci", "veze", "kone", "mobilita", "koncovky", "zona", "pozicni"};
+			for (int i = 0; i < 7; i++) for (double hodnota : {0.5, 1.5}) {
 				NastaveniHodnoceni kandidat;
 				nastav(kandidat, i, hodnota);
 				char nazev[32]; snprintf(nazev, sizeof(nazev), "%s-%.1f", nazvy[i], hodnota);

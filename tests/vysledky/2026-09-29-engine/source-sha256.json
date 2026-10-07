@@ -1,0 +1,18 @@
+{
+  "sachovnice.cpp": "f6603c2ba7f7ab17ca0498cd66d5ee1129d57b5167f3136c390b5dcf596d1b4b",
+  "sachovnice.h": "97ec0c63954494bdc07ff16c2c12e080771e0dac60a67a962a3b8df7b5f47db0",
+  "kniha.cpp": "bbd9997d502d4ef5f5ec6e0c088bea5c5defd77fdadfae505a8325181b950eb4",
+  "kniha.h": "2fd741bdd5c08adf4676b97f3ef23fc8df864fa510a777b8d2646f8aab3ae324",
+  "lichess.cpp": "2561f747777688308998232a24139aa9e7911040052e9359f7fe55470e67d624",
+  "pozicni.cpp": "e135b92523997984e3aaa7e79f3413fa59300d642f5d013586763c1fef6a40f1",
+  "Makefile": "d0446231832469712a521b4e534cca90f15f659d4e1ed11f5569461665b3be9e",
+  "tools/import_openings.py": "33b3ced8d5427259a1318a9d78631be6997214e83dd202ca8742203295d4d4c1",
+  "tests/test_sachy.cpp": "0e1831a7fa632049277987415b1b7405921ee18017a40acfdccc85226b65d3b5",
+  "tests/test_openings.cpp": "b3a0a5966ee4c66e212baa713f1dc551eec7dd53d758df7dfec0a89fb757acf1",
+  "tests/test_engine.cpp": "a2da409e674907e76f5ed498e7e556abbcad0b9b37f4f8f1401e6b3c0a038e70",
+  "tests/benchmark.cpp": "e6a6cf287d181112380e91be83af4683f8276a49b4f7efa43e6cb6b8c8ffefd6",
+  "tests/taktika.cpp": "4fd6fbcb50d298572ff5d17dda45a54a8ce2b6d057456b8edb4e8ad8db216a85",
+  "data/lichess-openings/lines.inc": "d8cb019a77db589ebba2232dea6c3a90cd9419d6892808710a6d52bd91592379",
+  "data/lichess-openings/index.inc": "e9c2ff35d70a6ce227bebc8bd91ac74ab2b879c472266dd85d33f3e58d3a873a",
+  "data/lichess-openings/manifest.json": "cb7a9439fb51b5512e5f16ae259e798e8cbe4b6ef42fab553be9d6eb0b413bc6"
+}

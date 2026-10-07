@@ -1,0 +1,25 @@
+# id|FEN|pripustne tahy (mezery)|rucni oduvodneni
+volna_dama|4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1|d2d5|Rd5 bere nekrytou damu.
+volna_dama_zrcadlo|4k3/3r4/8/8/3Q4/8/8/4K3 b - - 0 1|d7d4|Barevne a radove zrcadlo: Rd5 bere nekrytou damu.
+otravene_brani|k2r4/8/8/3p4/8/8/3Q3r/K7 w - - 0 1|d2h2|Qh2 bere vez; Qd5 by ztratilo damu za pesaka proti Rd8.
+otravene_brani_zrcadlo|k7/3q3R/8/8/3P4/8/8/K2R4 b - - 0 1|d7h7|Barevne a radove zrcadlo: Qh2 bere vez; Qd5 by ztratilo damu za pesaka proti Rd8.
+vazany_obrance|4k3/4n3/8/3q4/8/8/3R4/K3R3 w - - 0 1|d2d5|Ne7 nesmi dobrat na d5 kvuli vazbe od Re1.
+vazany_obrance_zrcadlo|k3r3/3r4/8/8/3Q4/8/4N3/4K3 b - - 0 1|d7d4|Barevne a radove zrcadlo: Ne7 nesmi dobrat na d5 kvuli vazbe od Re1.
+odkryta_vez|k2r4/8/8/3q4/8/8/3R2B1/K7 w - - 0 1|g2d5|Bxd5 Rxd5 Rxd5 ziska vice materialu nez prvni brani vezi.
+odkryta_vez_zrcadlo|k7/3r2b1/8/8/3Q4/8/8/K2R4 b - - 0 1|g7d4|Barevne a radove zrcadlo: Bxd5 Rxd5 Rxd5 ziska vice materialu nez prvni brani vezi.
+en_passant_odkryti|8/8/8/R2pP2k/8/8/8/7K w - d6 0 1|e5d6|En passant ziska pesaka a otevre sach po pate rade.
+en_passant_odkryti_zrcadlo|7k/8/8/8/r2Pp2K/8/8/8 b - d3 0 1|e4d3|Barevne a radove zrcadlo: En passant ziska pesaka a otevre sach po pate rade.
+podpromoce|8/k1P5/2K5/8/8/8/8/8 w - - 0 1|c7c8r|Promoce na damu je pat; vez zachova vyhravajici material.
+podpromoce_zrcadlo|8/8/8/8/8/2k5/K1p5/8 b - - 0 1|c2c1r|Barevne a radove zrcadlo: Promoce na damu je pat; vez zachova vyhravajici material.
+mat_damou|7k/8/5K2/6Q1/8/8/8/8 w - - 0 1|g5g7|Qg7 je kryta kralem a dava mat.
+mat_damou_zrcadlo|8/8/8/8/6q1/5k2/8/7K b - - 0 1|g4g2|Barevne a radove zrcadlo: Qg7 je kryta kralem a dava mat.
+mat_posledni_rada|6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1|e1e8|Re8 matuje krale za vlastnim pesakovym stitem.
+mat_posledni_rada_zrcadlo|k3r3/8/8/8/8/8/5PPP/6K1 b - - 0 1|e8e1|Barevne a radove zrcadlo: Re8 matuje krale za vlastnim pesakovym stitem.
+vidlicka|8/3q3k/8/3N4/8/8/8/K7 w - - 0 1|d5f6|Nf6 se sachem napadne damu d7; souper nemuze zachranit obe figurky.
+vidlicka_zrcadlo|k7/8/8/8/3n4/8/3Q3K/8 b - - 0 1|d4f3|Barevne a radove zrcadlo: Nf6 se sachem napadne damu d7; souper nemuze zachranit obe figurky.
+zavod_promoce|8/7P/6k1/8/8/8/8/K7 w - - 0 1|h7h8q|Promoce zachrani pesaka pred Kxh7; tichy tah kralem zahodi vyhru.
+zavod_promoce_zrcadlo|k7/8/8/8/8/6K1/7p/8 b - - 0 1|h2h1q|Barevne a radove zrcadlo: Promoce zachrani pesaka pred Kxh7; tichy tah kralem zahodi vyhru.
+odklad_matu|7k/8/8/5K2/3Q4/8/8/8 b - - 0 1|h8h7|Kh7 prodlouzi vynuceny mat na sest polotahu; Kg8 jen na ctyri.
+odklad_matu_zrcadlo|8/8/8/3q4/5k2/8/8/7K w - - 0 1|h1h2|Barevne a radove zrcadlo: Kh7 prodlouzi vynuceny mat na sest polotahu; Kg8 jen na ctyri.
+kral_nesmi_brat|8/8/8/8/8/7k/5Qq1/6K1 w - - 0 1|f2g2|Kral nesmi vzit damu krytou Kh3; Qxg2 je legalni reseni sachu.
+kral_nesmi_brat_zrcadlo|6k1/5qQ1/7K/8/8/8/8/8 b - - 0 1|f7g7|Barevne a radove zrcadlo: Kral nesmi vzit damu krytou Kh3; Qxg2 je legalni reseni sachu.

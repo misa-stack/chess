@@ -1,5 +1,8 @@
 #include "sachovnice.h"
 #include "pozice.h"
+#include "soubory.h"
+#include "souboj.h"
+#include "kniha.h"
 #include "pesak.h"
 #include "kun.h"
 #include "strelec.h"
@@ -69,6 +72,98 @@ static void hodnoty()
 	s.pozice[4][3] = new Strelec(BILAF, false);
 	over(stejne(s.pozice[4][2]->hodnotaFigurky(4, 2, &s, 0) - bezDvojice, 0.6), "bonus dvojice strelcu");
 	over(stejne(static_cast<Strelec*>(s.pozice[4][3])->bonusDvojice(4, 3, &s, 0), 0), "bonus dvojice jen jednou");
+}
+
+static void pozicniHodnoceni()
+{
+	Sachovnice s(false);
+	over(stejne(s.pozicniHodnoceni(1), 0) && s.statickeHodnoceni() == 0,
+		"vychozi pozice nema pozicni vyhodu pro zadnou barvu");
+	// Kazda testovaci pozice se overi i s prohozenymi barvami a radami.
+	auto skore = [&](const char* fen, double faze) {
+		pozice(s, fen);
+		const std::string pred = zapisFen(s);
+		Uint64 hash = s.hash;
+		auto historie = s.historieHash;
+		double vysledek = s.pozicniHodnoceni(faze);
+		over(pred == zapisFen(s) && hash == s.hash && historie == s.historieHash && s.tahZpet.empty(),
+			"pozicni hodnoceni nemeni stav desky");
+		for (int y = 0; y < 4; ++y) for (int x = 0; x < 8; ++x)
+			std::swap(s.pozice[y][x], s.pozice[7-y][x]);
+		for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x)
+			if (s.pozice[y][x]) s.pozice[y][x]->barva = 1 - s.pozice[y][x]->barva;
+		s.barvicka = 1 - s.barvicka;
+		over(stejne(s.pozicniHodnoceni(faze), -vysledek), "pozicni bonusy jsou symetricke pro obe barvy");
+		return vysledek;
+	};
+	for (double faze : {0.0, 0.5, 1.0}) {
+		double aktivni = skore("7k/8/8/8/3N4/8/8/K7 w - - 0 1", faze);
+		double kraj = skore("7k/8/8/8/8/8/8/KN6 w - - 0 1", faze);
+		over(aktivni > kraj, "aktivni kun ma vice bezpecnych poli nez kun v rohu");
+		double bezpecny = skore("7k/p7/8/8/3N4/8/8/K7 w - - 0 1", faze);
+		double napadeny = skore("7k/8/p7/8/3N4/8/8/K7 w - - 0 1", faze);
+		over(bezpecny > napadeny, "kun nedostava mobilitu za pole pod utokem pesaka");
+		bezpecny = skore("7k/8/p7/8/3B4/8/8/K7 w - - 0 1", faze);
+		napadeny = skore("7k/p7/8/8/3B4/8/8/K7 w - - 0 1", faze);
+		over(bezpecny > napadeny, "strelec nedostava mobilitu za pole pod utokem pesaka");
+		double otevreny = skore("7k/8/8/8/3B4/8/PP4PP/K7 w - - 0 1", faze);
+		double uzavreny = skore("7k/8/8/2P1P3/3B4/2P1P3/8/K7 w - - 0 1", faze);
+		over(otevreny > uzavreny, "strelec s volnymi diagonalami je lepsi nez uzavreny strelec");
+		double spatny = skore("7k/8/8/8/p2B4/P7/8/K7 w - - 0 1", faze);
+		double dobry = skore("7k/8/8/p7/P2B4/8/8/K7 w - - 0 1", faze);
+		over(dobry > spatny, "blokovani vlastni pesaci na barve strelce snizuji jeho hodnotu");
+		double spojene = skore("7k/8/8/8/8/8/R6R/3K4 w - - 0 1", faze);
+		double oddelene = skore("7k/8/8/8/8/7R/R7/3K4 w - - 0 1", faze);
+		double blokovane = skore("7k/8/8/8/8/8/R2K3R/8 w - - 0 1", faze);
+		over(spojene > oddelene && stejne(oddelene, blokovane), "spojeni vezi respektuje blokujici figurky");
+		double sloupec = skore("7k/8/8/R7/8/8/R7/3K4 w - - 0 1", faze);
+		over(stejne(spojene, sloupec), "spojeni vezi je stejne na rade a sloupci");
+		double zajeti = skore("7k/8/8/8/8/1p6/B7/K7 w - - 0 1", faze);
+		double zaPrekazkou = skore("7k/8/8/8/2r5/1p6/B7/K7 w - - 0 1", faze);
+		over(stejne(zajeti, zaPrekazkou), "mobilita strelce nepokracuje za prvni zajatelnou figurku");
+		double vlastni = skore("7k/8/8/8/8/1P6/B7/K7 w - - 0 1", faze);
+		over(zajeti > vlastni, "nepratelska figurka je cil brani, vlastni figurka mobilitu blokuje");
+		double stred = skore("7k/8/8/8/8/2P5/8/K7 w - - 0 1", faze);
+		double okraj = skore("7k/8/8/8/8/P7/8/K7 w - - 0 1", faze);
+		over(stred > okraj, "pesak kontrolujici stred ma pozicni bonus");
+	}
+	for (double faze : {0.0, 0.5, 1.0}) {
+		// Rozdil souhry od souctu samostatnych figurek izoluje utocny bonus.
+		double souhra = skore("6k1/8/8/7Q/8/8/8/K4R2 w - - 0 1", faze)
+			- skore("6k1/8/8/7Q/8/8/8/K7 w - - 0 1", faze)
+			- skore("6k1/8/8/8/8/8/8/K4R2 w - - 0 1", faze)
+			+ skore("6k1/8/8/8/8/8/8/K7 w - - 0 1", faze);
+		over(faze ? souhra > 0 && souhra <= 8 * faze : stejne(souhra, 0),
+			"souhra u krale ma omezeny utocny bonus, ktery v koncovce zmizi");
+		double blokovany = skore("6k1/8/6PP/7Q/8/8/5P2/K4R2 w - - 0 1", faze)
+			- skore("6k1/8/6PP/7Q/8/8/5P2/K7 w - - 0 1", faze)
+			- skore("6k1/8/6PP/8/8/8/5P2/K4R2 w - - 0 1", faze)
+			+ skore("6k1/8/6PP/8/8/8/5P2/K7 w - - 0 1", faze);
+		over(stejne(blokovany, 0), "utocny bonus neprochazi skrz blokujici figurky");
+		double napadeny = skore("6k1/8/6p1/7Q/8/8/8/K4R2 w - - 0 1", faze)
+			- skore("6k1/8/6p1/7Q/8/8/8/K7 w - - 0 1", faze)
+			- skore("6k1/8/6p1/8/8/8/8/K4R2 w - - 0 1", faze)
+			+ skore("6k1/8/6p1/8/8/8/8/K7 w - - 0 1", faze);
+		over(stejne(napadeny, 0), "dama napadena pesakem neziskava bonus za souhru");
+	}
+	pozice(s, "7k/8/8/8/3N4/8/8/K7 w - - 0 1");
+	over(stejne(s.pozicniHodnoceni(0.5), (s.pozicniHodnoceni(0) + s.pozicniHodnoceni(1)) / 2),
+		"pozicni hodnoceni plynule prechazi do koncovky");
+	int nove = s.statickeHodnoceni();
+	Uint64 novyHash = s.hashHledani();
+	s.nastaveni.pozicni = 0;
+	int puvodni = s.statickeHodnoceni();
+	over(nove > puvodni && s.hashHledani() != novyHash, "pozicni vaha ovlivnuje hodnoceni i klic TT");
+	double soucet = 0;
+	for (int y = 0; y < 8; ++y) for (int x = 0; x < 8; ++x) {
+		Figurka* f = s.pozice[y][x];
+		if (f) soucet += (f->barva == BILAF ? 1 : -1) * f->hodnotaFigurky(y, x, &s, 1.0 / 24.0);
+	}
+	over(puvodni == int(std::lround(soucet * 10)), "nulova pozicni vaha obnovi puvodni hodnotici funkci");
+	s.nastaveni.pozicni = 1;
+	Sachovnice kopie(s, true);
+	over(kopie.statickeHodnoceni() == nove && kopie.hashHledani() == novyHash,
+		"pracovni kopie zachova novou pozicni vahu");
 }
 
 static void pesaci()
@@ -447,7 +542,7 @@ static void pracovniciAStatistiky()
 	Tah znovu = s.najdiTahRobota(10000, 2, 2, false);
 	over(s.statistiky.dokoncenaHloubka == 2 && maTah(s, znovu.fromY, znovu.fromX, znovu.toY, znovu.toX),
 		"dalsi hledani po timeoutu znovu funguje");
-	Tah zKnihy = s.najdiTahRobota();
+	Tah zKnihy = s.najdiTahRobota(0, 32, 1, true);
 	over(s.statistiky.zKnihy && s.statistiky.dokoncenaHloubka == 0 && s.statistiky.pocetPozic == 0 &&
 		zKnihy.fromX >= 0, "tah z knihy se nevydava za prohledanou hloubku");
 }
@@ -553,11 +648,139 @@ static void materialAKniha()
 	tah(s, 6, 4, 4, 4);
 	Sachovnice kopie(s, true);
 	over(kopie.tahZpet.empty() && kopie.tahZOteviraciKnihy(kniha) && kniha.fromY == 1, "kniha funguje v AI kopii bez historie tahu");
-	Tah odpoved = kopie.najdiTahRobota();
-	over(kopie.statistiky.zKnihy && maTah(kopie, odpoved.fromY, odpoved.fromX, odpoved.toY, odpoved.toX), "robot opravdu pouzije legalni cernou odpoved");
+	Tah odpoved = kopie.najdiTahRobota(1000, 2, 1, true);
+	over(kopie.statistiky.kandidatiKnihy > 0 && maTah(kopie, odpoved.fromY, odpoved.fromX, odpoved.toY, odpoved.toX), "robot opravdu pouzije legalni cernou odpoved");
 	s.reset();
 	pozice(s, "7k/8/8/8/8/8/4P3/K7 w - - 0 1");
 	over(!s.tahZOteviraciKnihy(kniha), "jina pozice nedostane tah z knihy jen protoze e4 je legalni");
+}
+
+static void poradiKnihy()
+{
+    Sachovnice start(false);
+    for (const Tah& prvni : start.generujTahy(BILAF)) {
+        Sachovnice s(start, true);
+        s.pohni(prvni.fromY, prvni.fromX, prvni.toY, prvni.toX);
+        Tah t = s.najdiTahRobota(100, 2, 1, true);
+        over(s.statistiky.kandidatiKnihy > 0 && maTah(s, t.fromY, t.fromX, t.toY, t.toX),
+            "kniha odpovida na vsech 20 legalnich prvnich tahu bileho");
+    }
+    const char* prohozene[] = {
+        "e2e4 e7e5 d2d3", // treti tah Nf3/d3 v opacnem poradi
+        "e2e4 e7e5 d2d3 b8c6 g1f3",
+        "d2d4 d7d5 c2c4 e7e6 c1g5", // Bg5 pred Nc3
+        "d2d4 d7d5 c2c4 e7e6 c1g5 g8f6 b1c3",
+        "d2d4 d7d5 c1f4 g8f6 g1f3", // Nf3 pred e3
+        "d2d4 d7d5 c1f4 g8f6 g1f3 c7c5 e2e3",
+        "c2c4 e7e5 b1c3 g8f6 g2g3 d7d5 c4d5 f6d5 g1f3", // Nf3 pred Bg2
+        "e2e4 e7e5 f1c4 b8c6 g1f3" // zpet do teze pozice jinym poradim
+    };
+    for (const char* zapis : prohozene) {
+        Sachovnice s(false);
+        std::istringstream vstup(zapis); std::string z;
+        while (vstup >> z) {
+            Tah t = nactiTah(s, z);
+            s.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+        }
+        Sachovnice kopie(s, true);
+        const std::string fen = zapisFen(kopie);
+        const Uint64 hash = kopie.hash;
+        const auto historie = kopie.historieHash;
+        Tah t = kopie.najdiTahRobota(100, 2, 1, true);
+        if (!kopie.statistiky.kandidatiKnihy) fprintf(stderr, "Mimo knihu: %s\n", zapis);
+        over(kopie.statistiky.kandidatiKnihy > 0 && maTah(kopie, t.fromY, t.fromX, t.toY, t.toX),
+            "prohozene tahy zustavaji v knize vcetne mezilehle pozice");
+        over(kopie.tahZpet.empty() && zapisFen(kopie) == fen && kopie.hash == hash &&
+            kopie.historieHash == historie, "transpozice nepotrebuje ani nemeni historii AI kopie");
+    }
+    Sachovnice s(false);
+    tah(s, 6, 3, 4, 3);
+    Tah sEP, bezEP;
+    over(s.tahZOteviraciKnihy(sEP), "d4 ma knihovni odpoved");
+    s.enPassantX = s.enPassantY = -1;
+    over(s.tahZOteviraciKnihy(bezEP) && zapisTahu(sEP) == zapisTahu(bezEP),
+        "nevyuzitelne en passant nerozbije shodu pozice");
+    s.pozice[7][4]->tah = 1;
+    over(!s.tahZOteviraciKnihy(bezEP), "odlisna prava rosady se nespojuji");
+
+    Sachovnice ep(false);
+    std::istringstream gambit("e2e4 e7e5 b1c3 g8f6 f2f4 d7d5 f4e5 f6e4 g1f3 f8e7 d2d4 e8g8 f1d3 f7f5");
+    std::string z;
+    while (gambit >> z) { Tah t = nactiTah(ep, z); ep.pohni(t.fromY, t.fromX, t.toY, t.toX); }
+    over(ep.tahZOteviraciKnihy(sEP) && zapisTahu(sEP) == "e5f6", "kniha rozpoznava skutecne en passant");
+    ep.enPassantX = ep.enPassantY = -1;
+    over(!ep.tahZOteviraciKnihy(bezEP), "bez prava en passant se nevrati zakazane brani");
+    Sachovnice mimo(false);
+    tah(mimo, 6, 4, 4, 4); tah(mimo, 1, 4, 3, 4); tah(mimo, 6, 0, 5, 0);
+    over(!mimo.tahZOteviraciKnihy(bezEP), "neznama odbocka se neshoduje pouze podle prvniho tahu");
+}
+
+static void rozsirenaKniha()
+{
+	std::set<std::string> nazvy, varianty;
+	std::set<Uint64> cernePozice;
+	int nejdelsi = 0, nejdelsiCerna = 0, cerneVetve = 0, overeneTahy = 0;
+	for (const VariantaKnihy& v : variantyKnihy()) {
+		over(nazvy.insert(v.jmeno).second && varianty.insert(v.tahy).second, "varianty knihy nejsou duplicitni");
+		srand(1);
+		Sachovnice s(false);
+		s.tabulka.reset(new TranspozicniTabulka(1));
+		std::istringstream vstup(v.tahy);
+		std::string zapis;
+		bool cernaVetev = true;
+		int delka = 0;
+		while (vstup >> zapis) {
+			Tah skutecny = nactiTah(s, zapis), knihovni;
+			over(!s.jeKonecHry() && s.tahZOteviraciKnihy(knihovni), "kazdy prefix varianty ma pokracovani v knize");
+			nactiTah(s, zapisTahu(knihovni));
+			if (s.barvicka == CERNAF) {
+				cernePozice.insert(s.hash);
+				if (zapisTahu(knihovni) != zapis) cernaVetev = false;
+			}
+			s.pohni(skutecny.fromY, skutecny.fromX, skutecny.toY, skutecny.toX, skutecny.promoceTyp);
+			++delka; ++overeneTahy;
+		}
+		over(delka >= 18, "zadna nova varianta nekonci pred devatym tahem");
+		nejdelsi = std::max(nejdelsi, delka);
+		if (cernaVetev) { ++cerneVetve; nejdelsiCerna = std::max(nejdelsiCerna, delka); }
+	}
+	over(varianty.size() >= 80 && cernePozice.size() >= 400, "kniha pokryva mnoho odlisnych cernych pozic");
+	over(cerneVetve >= 40 && nejdelsiCerna >= 28 && nejdelsi >= 36,
+		"delsi vetve jsou dosazitelne skutecnymi prioritami cerneho");
+	// Souper smi volit jine bile tahy nez prvni variantu knihy.
+	const char* scenare[] = {
+		"e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5c6", // spanelska vymenna
+		"e2e4 e7e5 g1f3 b8c6 d2d4", // skotska
+		"e2e4 e7e5 b1c3 g8f6 f2f4", // vidensky gambit
+		"e2e4 e7e5 f2f4", // kralovsky gambit
+		"d2d4 d7d5 c1f4 g8f6 e2e3 c7c5 f1d3", // Londyn
+		"d2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c4d5", // QGD vymenna
+		"e2e4 e7e5 d1h5 b8c6 f1c4" // hrozba matu na f7
+	};
+	for (const char* scenar : scenare) {
+		Sachovnice s(false);
+		std::istringstream vstup(scenar); std::string z;
+		while (vstup >> z) { Tah t = nactiTah(s, z); s.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp); }
+		Sachovnice kopie(s, true);
+		std::string pred = zapisFen(kopie); auto historie = kopie.historieHash;
+		Tah t = kopie.najdiTahRobota(100, 2, 1, true);
+		nactiTah(kopie, zapisTahu(t));
+		over(kopie.statistiky.kandidatiKnihy > 0 && kopie.statistiky.pocetPozic > 0 && pred == zapisFen(kopie) &&
+			historie == kopie.historieHash, "cerny robot pouziva nove odbocky i v kopii bez historie tahu");
+	}
+	Sachovnice dlouha(false);
+	std::istringstream hlavni(variantyKnihy().front().tahy);
+	std::string z;
+	int ply = 0;
+	while (hlavni >> z) {
+		Tah t = dlouha.najdiTahRobota(0, 0, 1, true);
+		over(dlouha.statistiky.zKnihy && zapisTahu(t) == z, "robot zustava v hlavni knize i po sestem tahu");
+		dlouha.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+		++ply;
+	}
+	over(ply >= 24, "hlavni varianta pokryva alespon dvanact tahu obou stran");
+	printf("Kniha: %zu variant, %d legalnich polotahu, %zu cernych pozic, %d dosazitelnych cernych vetvi, hloubka %d/%d polotahu\n",
+		varianty.size(), overeneTahy, cernePozice.size(), cerneVetve, nejdelsiCerna, nejdelsi);
 }
 
 static void taktikaATabulka()
@@ -634,11 +857,175 @@ static void taktikaATabulka()
 	over(!tabulka.najdi(zaznam.tahHash, zaznam), "reset tabulky vymaze zaznamy");
 }
 
+static void pvsAQuiescence()
+{
+	const char* feny[] = {
+		"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+		"r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+		"4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1",
+		"8/k1P5/2K5/8/8/8/8/8 w - - 0 1",
+		"k7/8/8/3pP3/8/8/8/7K w - d6 0 1",
+		"7k/8/8/5K2/3Q4/8/8/8 b - - 0 1",
+		"7k/8/8/8/8/8/7P/K7 w - - 0 1",
+		"8/4k3/8/4K3/4P3/8/8/8 w - - 0 1",
+		"6k1/5ppp/8/3r4/3P4/8/5PPP/3R2K1 w - - 0 1"
+	};
+	Uint64 pokusy = 0, opakovani = 0, jenBrani = 0;
+	for (const char* fen : feny) {
+		Sachovnice s(false);
+		pozice(s, fen);
+		Uint64 hash = s.hash;
+		std::vector<Uint64> historie = s.historieHash;
+		over(s.maLegalniTah(s.barvicka) == !s.generujTahy(s.barvicka).empty(), "rychly test existence tahu souhlasi s generatorem");
+		s.nastaveniHledani.hlavniVarianta = false;
+		s.nastaveniHledani.rychlaQuiescence = false;
+		int reference = s.negaMax(3, -100000, 100000, s.barvicka);
+		int klid = s.quiescence(-100000, 100000, s.barvicka, 3, 1);
+		s.tabulka->vymaz();
+		s.nastaveniHledani = NastaveniHledani();
+		s.statistiky = StatistikyHledani();
+		over(s.negaMax(3, -100000, 100000, s.barvicka) == reference, "PVS zachovava hodnotu uplneho alpha-beta hledani");
+		over(s.quiescence(-100000, 100000, s.barvicka, 3, 1) == klid, "capture-only quiescence zachovava hodnotu");
+		pokusy += s.statistiky.pvsPokusy;
+		opakovani += s.statistiky.pvsOpakovani;
+		jenBrani += s.statistiky.qJenBrani;
+		// Meze nemuseji vracet stejne cislo, ale museji spravne rozhodnout o odriznuti.
+		for (int alpha : {reference - 20, reference + 20}) {
+			s.tabulka->vymaz();
+			int vysledek = s.negaMax(3, alpha, alpha + 1, s.barvicka);
+			over(reference <= alpha ? vysledek <= alpha : vysledek >= alpha + 1, "uzke okno ma spravnou mez");
+		}
+		over(s.hash == hash && s.historieHash == historie && s.tahZpet.empty(), "PVS i pomocne generovani obnovi pozici");
+	}
+	over(pokusy > 0 && opakovani > 0 && jenBrani > 0, "testy prochazeji nulova okna, opakovani i rychlou quiescence");
+	Sachovnice s(false);
+	pozice(s, "7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+	over(!s.maLegalniTah(CERNAF) && s.quiescence(-10000, -5000, CERNAF, 5, 2) == 0,
+		"pat zustava remizou i bez generovani vsech tahu a pred stand-pat");
+	pozice(s, "7k/8/8/8/8/8/7P/K7 w - - 0 1");
+	over(s.generujTahy(BILAF, true).empty() && s.maLegalniTah(BILAF) &&
+		s.quiescence(-100000, 100000, BILAF, 5, 2) > 0, "pozice bez brani se nezameni za pat");
+}
+
+static void vymeny()
+{
+	struct Pripad { const char* fen; const char* tah; int minimum, maximum; };
+	const Pripad pripady[] = {
+		{"4k3/8/8/3q4/8/8/3R4/4K3 w - - 0 1", "d2d5", 938, 938},
+		{"k2r4/8/8/3p4/8/8/3Q3r/K7 w - - 0 1", "d2d5", -813, -813},
+		{"4k3/4n3/8/3q4/8/8/3R4/K3R3 w - - 0 1", "d2d5", 931, 931},
+		{"k2r4/8/8/3q4/8/8/3R2B1/K7 w - - 0 1", "g2d5", 931, 931},
+		{"k2r4/8/8/3p4/8/8/3R2B1/K7 w - - 0 1", "d2d5", 100, 130},
+		{"8/8/8/3pk3/8/8/3Q4/K7 w - - 0 1", "d2d5", -817, -817},
+		{"8/8/8/3pk3/8/8/3Q2B1/K7 w - - 0 1", "d2d5", 100, 130},
+		{"8/8/8/R2pP2k/8/8/8/7K w - d6 0 1", "e5d6", 100, 130},
+		{"k7/8/8/3pP3/8/8/7K/3r4 w - d6 0 1", "e5d6", 0, 0},
+		{"8/k1P5/2K5/8/8/8/8/8 w - - 0 1", "c7c8q", 820, 820},
+		{"8/k1P5/2K5/8/8/8/8/8 w - - 0 1", "c7c8r", 420, 420},
+		{"8/k1P5/2K5/8/8/8/8/8 w - - 0 1", "c7c8b", 220, 220},
+		{"8/k1P5/2K5/8/8/8/8/8 w - - 0 1", "c7c8n", 150, 150},
+		{"1r5k/P7/8/8/8/8/8/K7 w - - 0 1", "a7b8q", 1364, 1364},
+		// Po Rxb1 bere c2xb1Q; pozdejsi promoce se zapocita do vymeny.
+		{"7k/8/8/8/8/8/2p5/1n1R3K w - - 0 1", "d1b1", -1077, -1077},
+		{"4k3/3r4/8/8/3Q4/8/8/4K3 b - - 0 1", "d7d4", 938, 938}
+	};
+	for (const auto& p : pripady) {
+		Sachovnice s(false);
+		pozice(s, p.fen);
+		Tah t = nactiTah(s, p.tah);
+		Figurka* figurky[8][8]; memcpy(figurky, s.pozice, sizeof(figurky));
+		int pocty[8][8];
+		for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+			pocty[y][x] = s.pozice[y][x] ? s.pozice[y][x]->tah : 0;
+		std::string fen = zapisFen(s);
+		auto historie = s.historieHash;
+		Uint64 hash = s.hash, klic = s.hashHledani();
+		int odhad = s.odhadVymeny(t);
+		if (odhad < p.minimum || odhad > p.maximum)
+			fprintf(stderr, "SEE %s: %d (ocekavano %d..%d)\n", p.tah, odhad, p.minimum, p.maximum);
+		over(odhad >= p.minimum && odhad <= p.maximum, "materialni odhad vymeny, vazby, x-ray, kral a promoce");
+		over(!memcmp(figurky, s.pozice, sizeof(figurky)) && fen == zapisFen(s) && historie == s.historieHash &&
+			hash == s.hash && klic == s.hashHledani() && s.tahZpet.empty(), "SEE nemeni ukazatele, historii, hash, EP ani prava");
+		for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+			over(!s.pozice[y][x] || s.pozice[y][x]->tah == pocty[y][x], "SEE zachova pocty tahu figurek");
+	}
+	for (const auto& p : nactiPozice("tests/taktika.txt")) {
+		Sachovnice s(false);
+		pozice(s, p.fen.c_str());
+		auto tahy = s.generujTahy(s.barvicka);
+		std::set<std::string> pred, po;
+		for (const Tah& t : tahy) pred.insert(zapisTahu(t));
+		s.nastaveniHledani.razeniVymen = true;
+		s.seradTahy(tahy, 0);
+		int posledni = 7;
+		for (const Tah& t : tahy) {
+			po.insert(zapisTahu(t));
+			over(t.skupinaRazeni <= posledni, "skupiny SEE jsou serazene");
+			posledni = t.skupinaRazeni;
+			over(!t.davaSach || t.skupinaRazeni >= 3, "i ztratove sachujici brani zustava pred tichymi tahy");
+		}
+		over(pred == po && pred.size() == tahy.size(), "razeni nevynecha zadnou obet ani promoci");
+		Tah posledniTah = tahy.back();
+		Hashtable tt;
+		tt.fromX = posledniTah.fromX; tt.fromY = posledniTah.fromY;
+		tt.toX = posledniTah.toX; tt.toY = posledniTah.toY; tt.promoceTyp = posledniTah.promoceTyp;
+		tahy = s.generujTahy(s.barvicka);
+		s.seradTahy(tahy, 0, &tt);
+		over(zapisTahu(tahy.front()) == zapisTahu(posledniTah) && tahy.front().skupinaRazeni == 6, "TT tah ma prednost pred SEE");
+		s.nastaveniHledani.razeniVymen = false;
+		int reference = s.negaMax(3, -100000, 100000, s.barvicka);
+		s.tabulka->vymaz();
+		s.nastaveniHledani.razeniVymen = true;
+		over(s.negaMax(3, -100000, 100000, s.barvicka) == reference, "SEE zachova skore uplneho hledani");
+	}
+	Sachovnice s(false);
+	for (const char* z : {"e2e4", "d7d5"}) {
+		Tah t = nactiTah(s, z); s.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+	}
+	s.nastaveniHledani.razeniVymen = true;
+	std::string fen = zapisFen(s); auto historie = s.historieHash;
+	for (unsigned pracovnici : {1u, 2u}) {
+		Tah t = s.najdiTahRobota(25, 32, pracovnici, false);
+		nactiTah(s, zapisTahu(t));
+		over(s.statistiky.odhadyVymen > 0 && s.statistiky.pocetPracovniku == pracovnici, "SEE statistiky se scitaji z pracovniku");
+		over(fen == zapisFen(s) && historie == s.historieHash && s.tahZpet.size() == 2, "SEE timeout zachova rozehranou pozici");
+	}
+}
+
+static void souboryASouboj()
+{
+	auto zacatky = nactiPozice("tests/zahajeni.txt");
+	over(zacatky.size() == 20 && nactiPozice("tests/taktika.txt").size() >= 24, "pevne sady obsahuje 20 zahajeni a alespon 24 taktik");
+	std::set<Uint64> klice;
+	for (const auto& p : zacatky) {
+		srand(1);
+		Sachovnice a(false), b(a, true);
+		b.tabulka.reset(new TranspozicniTabulka());
+		prehrajZahajeni(a, b, p);
+		over(klice.insert(a.hash).second, "zahajeni maji ruzne pozice i bez hodin");
+		Hashtable zaznam; zaznam.tahHash = 123; zaznam.hloubka = 4;
+		a.tabulka->uloz(zaznam);
+		over(!b.tabulka->najdi(123, zaznam), "souperi si nepredavaji zaznamy TT");
+		prehrajTah(a, b, zapisTahu(a.generujTahy(a.barvicka).front()));
+	}
+	IntervalSouboje ci = intervalSouboje({});
+	over(ci.dolni == 0 && ci.horni == 1, "bez uplnych paru neni dukaz zlepseni");
+	ci = intervalSouboje(std::vector<double>(20, 0.5));
+	over(stejne(ci.prumer, 0.5) && ci.dolni < 0.5 && ci.horni > 0.5, "same remizy nezapnou experiment");
+	ci = intervalSouboje(std::vector<double>(20, 1));
+	over(ci.dolni > 0.5 && ci.dolni < 1 && ci.horni == 1, "i stoprocentni vzorek ma nenulovou nejistotu");
+}
+
 int main()
 {
 	hodnoty(); pesaci(); kralove(); zonaDamy(); remizy(); enPassant(); rosadaAPromoce(); hledani();
+	pozicniHodnoceni();
 	generatory(); vzdalenostMatu(); pracovniciAStatistiky();
 	novaHodnoceni(); materialAKniha(); taktikaATabulka();
+	rozsirenaKniha(); poradiKnihy();
+	pvsAQuiescence();
+	vymeny();
+	souboryASouboj();
 	Sachovnice s(false);
 	over(perft(s, 1) == 20 && perft(s, 2) == 400 && perft(s, 3) == 8902, "perft vychozi pozice 20 / 400 / 8902");
 	over(perft(s, 4) == 197281, "perft vychozi pozice hloubka 4");

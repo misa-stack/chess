@@ -21,7 +21,6 @@
 static const int HODNOTA_MATU = 99999;
 static const int HRANICE_MATU = 90000;
 
-// V tabulce je vzdalenost matu od teto pozice, ve vyhledavani od korene.
 static int hodnotaDoTabulky(int hodnota, int vzdalenost)
 {
     if (hodnota >= HRANICE_MATU) return hodnota + vzdalenost;
@@ -122,6 +121,8 @@ Sachovnice::Sachovnice(const Sachovnice& zdroj, bool jenHledani)
 {
     tabulka = zdroj.tabulka;
     nastaveni = zdroj.nastaveni;
+    nastaveniHledani = zdroj.nastaveniHledani;
+    rizeniHledani = zdroj.rizeniHledani;
     grafikaFigurek = !jenHledani && zdroj.grafikaFigurek;
     rozmery_sachovnice = zdroj.rozmery_sachovnice;
     ctverecky = zdroj.ctverecky;
@@ -212,6 +213,7 @@ void Sachovnice::reset()
     tabulka->vymaz();
     memset(killer, 0, sizeof(killer));
     memset(historieTahu, 0, sizeof(historieTahu));
+    memset(protitahy, 0, sizeof(protitahy));
     for (int r = 0; r < 8; r++)
     {
         for (int c = 0; c < 8; c++)
@@ -438,7 +440,7 @@ Uint64 Sachovnice::hashHledani() const
     for (size_t i = historieHash.size() - pocet; i < historieHash.size(); i++)
         klic ^= historieHash[i] + 0x9e3779b97f4a7c15ULL + (klic << 6) + (klic >> 2);
     const double vahy[] = {nastaveni.pesaci, nastaveni.veze, nastaveni.kone,
-        nastaveni.pohyblivostDamy, nastaveni.koncovky, nastaveni.zonaDamy};
+        nastaveni.pohyblivostDamy, nastaveni.koncovky, nastaveni.zonaDamy, nastaveni.pozicni};
     for (double vaha : vahy) {
         Uint64 bity;
         static_assert(sizeof(bity) == sizeof(vaha), "64bit double");
@@ -488,12 +490,26 @@ int Sachovnice::statickeHodnoceni()
             }
         }
     }
+    if (nastaveni.pozicni != 0.0)
+        skore += nastaveni.pozicni * pozicniHodnoceni(faze);
     return static_cast<int>(std::lround(skore * 10.0));
 }
 
 bool Sachovnice::doselCas() const
 {
-    return std::chrono::steady_clock::now() >= konecHledani;
+    return (rizeniHledani && rizeniHledani->stop.load(std::memory_order_relaxed)) ||
+        std::chrono::steady_clock::now() >= konecHledani;
+}
+
+bool Sachovnice::konecNaUzlu()
+{
+    if (doselCas()) return true;
+    if (rizeniHledani && rizeniHledani->limitUzlu &&
+        rizeniHledani->uzly.fetch_add(1, std::memory_order_relaxed) >= rizeniHledani->limitUzlu) {
+        rizeniHledani->stop.store(true, std::memory_order_relaxed);
+        return true;
+    }
+    return false;
 }
 
 
@@ -531,6 +547,20 @@ static int cisloTahu(const Tah& t)
     return 1 + (((t.fromY * 8 + t.fromX) * 64 + t.toY * 8 + t.toX) * 5 + t.promoceTyp);
 }
 
+bool Sachovnice::maLegalniTah(int barva)
+{
+    // Pro pat staci prvni figurka s legalnim tahem, bez razeni a zony damy.
+    std::vector<Tah> tahy;
+    tahy.reserve(32);
+    for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+        Figurka* f = pozice[y][x];
+        if (!f || f->barva != barva) continue;
+        f->generujTahy(y, x, this, tahy, false);
+        if (!tahy.empty()) return true;
+    }
+    return false;
+}
+
 bool Sachovnice::davaTahSach(const Tah& t)
 {
     // Legalita uz byla overena. Docasne zmenime jen figurky, ne historii a hash.
@@ -554,8 +584,15 @@ bool Sachovnice::davaTahSach(const Tah& t)
 
 void Sachovnice::seradTahy(std::vector<Tah>& tahy, int vzdalenost, const Hashtable* zaznam)
 {
+    int odpoved = 0;
+    if (nastaveniHledani.protitahy && !tahZpet.empty()) {
+        const Tah& pred = tahZpet.back();
+        const Figurka* f = pozice[pred.toY][pred.toX];
+        if (f && f->barva != barvicka) odpoved = protitahy[f->kdoJsi()][pred.toY * 8 + pred.toX];
+    }
     for (Tah& t : tahy) {
         bool brani = pozice[t.toY][t.toX] || t.enPassant;
+        t.skupinaRazeni = 0;
         int puvodniPriorita = t.priorita;
         t.davaSach = davaTahSach(t);
         if (brani) t.priorita = 100000 + puvodniPriorita;
@@ -566,19 +603,42 @@ void Sachovnice::seradTahy(std::vector<Tah>& tahy, int vzdalenost, const Hashtab
             int cislo = cisloTahu(t);
             if (vzdalenost < 128 && cislo == killer[vzdalenost][0]) t.priorita += 50000;
             else if (vzdalenost < 128 && cislo == killer[vzdalenost][1]) t.priorita += 40000;
+            else if (odpoved && cislo == odpoved) {
+                t.priorita += 30000;
+                ++statistiky.zasahyProtitahu;
+            }
             t.priorita += historieTahu[barvicka][t.fromY * 8 + t.fromX][t.toY * 8 + t.toX];
         }
+        if (nastaveniHledani.razeniVymen) {
+            int vymena = 0;
+            if (brani || t.promoce) {
+                ++statistiky.odhadyVymen;
+                vymena = odhadVymeny(t);
+                if (vymena < 0) ++statistiky.zaporneVymeny;
+            }
+            t.skupinaRazeni = t.promoce ? 5 : (brani && vymena >= 0 ? 4 :
+                (t.davaSach ? 3 : (!brani ? 2 : 1)));
+        }
         if (zaznam && t.fromX == zaznam->fromX && t.fromY == zaznam->fromY &&
-            t.toX == zaznam->toX && t.toY == zaznam->toY && t.promoceTyp == zaznam->promoceTyp)
+            t.toX == zaznam->toX && t.toY == zaznam->toY && t.promoceTyp == zaznam->promoceTyp) {
             t.priorita = 1000000;
+            if (nastaveniHledani.razeniVymen) t.skupinaRazeni = 6;
+        }
     }
-    std::stable_sort(tahy.begin(), tahy.end(), [](const Tah& a, const Tah& b) { return a.priorita > b.priorita; });
+    std::stable_sort(tahy.begin(), tahy.end(), [](const Tah& a, const Tah& b) {
+        return a.skupinaRazeni != b.skupinaRazeni ? a.skupinaRazeni > b.skupinaRazeni : a.priorita > b.priorita;
+    });
 }
 
 void Sachovnice::ulozDobryTah(const Tah& t, int hloubka, int vzdalenost)
 {
     if (t.promoce || t.enPassant || pozice[t.toY][t.toX]) return;
     int cislo = cisloTahu(t);
+    if (nastaveniHledani.protitahy && !tahZpet.empty()) {
+        const Tah& pred = tahZpet.back();
+        const Figurka* f = pozice[pred.toY][pred.toX];
+        if (f && f->barva != barvicka) protitahy[f->kdoJsi()][pred.toY * 8 + pred.toX] = cislo;
+    }
     if (vzdalenost < 128 && killer[vzdalenost][0] != cislo) {
         killer[vzdalenost][1] = killer[vzdalenost][0];
         killer[vzdalenost][0] = cislo;
@@ -591,12 +651,17 @@ void Sachovnice::ulozDobryTah(const Tah& t, int hloubka, int vzdalenost)
 int Sachovnice::quiescence(int alpha, int beta, int barva, int ply, int qHloubka)
 {
     ++statistiky.pocetPozic;
-    if (doselCas()) { vyprselCas = true; return 0; }
+    if (konecNaUzlu()) { vyprselCas = true; return 0; }
     bool vSachu = jeSach(barva);
-    std::vector<Tah> tahy = generujTahy(barva);
-    if (tahy.empty()) return vSachu ? -HODNOTA_MATU + ply : 0;
+    bool jenBrani = nastaveniHledani.rychlaQuiescence && !vSachu && qHloubka > 0;
+    std::vector<Tah> tahy = generujTahy(barva, jenBrani);
+    if (jenBrani) ++statistiky.qJenBrani;
+    if (tahy.empty() && (!jenBrani || !maLegalniTah(barva)))
+        return vSachu ? -HODNOTA_MATU + ply : 0;
     if (jeRemiza()) return 0;
-    int hodnota = (barva == BILAF) ? statickeHodnoceni() : -statickeHodnoceni();
+    int hodnota = 0;
+    if (vSachu && nastaveniHledani.bezEvaluaceVSachu) ++statistiky.vynechaneEvaluace;
+    else hodnota = (barva == BILAF) ? statickeHodnoceni() : -statickeHodnoceni();
     // V sachu se nesmi pouzit stand-pat. Na bezpecnostnim limitu hodnotime unik.
     if (ply >= 96 || qHloubka >= 24) {
         if (!vSachu) return hodnota;
@@ -617,7 +682,7 @@ int Sachovnice::quiescence(int alpha, int beta, int barva, int ply, int qHloubka
         if (hodnota > alpha) alpha = hodnota;
     }
     // Tiche sachy jen na zacatku quiescence; obrany proti sachu vzdy vsechny.
-    if (!vSachu && qHloubka >= 1)
+    if (!jenBrani && !vSachu && qHloubka >= 1)
         tahy.erase(std::remove_if(tahy.begin(), tahy.end(), [&](const Tah& t) {
             return !pozice[t.toY][t.toX] && !t.enPassant && !t.promoce;
         }), tahy.end());
@@ -640,8 +705,13 @@ int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva, int vzdalen
 {
     if (hloubka <= 0 || vzdalenost >= 96) return quiescence(alpha, beta, barva, vzdalenost);
     ++statistiky.pocetPozic;
-    if (doselCas()) { vyprselCas = true; return 0; }
+    if (konecNaUzlu()) { vyprselCas = true; return 0; }
     if (jeRemiza()) return jeMat(barva) ? -HODNOTA_MATU + vzdalenost : 0;
+    if (nastaveniHledani.mezeMatu) {
+        alpha = std::max(alpha, -HODNOTA_MATU + vzdalenost);
+        beta = std::min(beta, HODNOTA_MATU - vzdalenost - 1);
+        if (alpha >= beta) { ++statistiky.odriznutiMatem; return alpha; }
+    }
     Uint64 klic = hashHledani() ^ (Uint64(zbyvaProdlouzeni) * 0xd6e8feb86659fd93ULL);
     if (!tahZpet.empty() && tahZpet.back().vyhozena)
         klic ^= Uint64(1 + tahZpet.back().toY * 8 + tahZpet.back().toX) * 0xa0761d6478bd642fULL;
@@ -662,6 +732,7 @@ int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva, int vzdalen
     seradTahy(tahy, vzdalenost, nalezen ? &zaznam : NULL);
     Tah nejlepsi = tahy[0];
     int maxEval = -100000;
+    bool prvni = true;
     for (const Tah& t : tahy) {
         bool brani = pozice[t.toY][t.toX] || t.enPassant;
         bool vynuceneBrani = brani && tahy.size() == 1;
@@ -677,15 +748,39 @@ int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva, int vzdalen
             (t.davaSach || (vSachu && tahy.size() == 1) || vynuceneBrani || t.promoce || volnyPredPromoci) ? 1 : 0;
         statistiky.prodlouzeni += navic;
         pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
-        int eval = -negaMax(hloubka - 1 + navic, -beta, -alpha, barvicka,
-            vzdalenost + 1, zbyvaProdlouzeni - navic);
+        int eval;
+        if (nastaveniHledani.hlavniVarianta && !prvni && beta - alpha > 1) {
+            // Nejprve overime, zda tah vubec prekonava dosavadni alpha.
+            ++statistiky.pvsPokusy;
+            eval = -negaMax(hloubka - 1 + navic, -alpha - 1, -alpha, barvicka,
+                vzdalenost + 1, zbyvaProdlouzeni - navic);
+            if (!vyprselCas && eval > alpha && eval < beta) {
+                ++statistiky.pvsOpakovani;
+                eval = -negaMax(hloubka - 1 + navic, -beta, -alpha, barvicka,
+                    vzdalenost + 1, zbyvaProdlouzeni - navic);
+            }
+        } else {
+            eval = -negaMax(hloubka - 1 + navic, -beta, -alpha, barvicka,
+                vzdalenost + 1, zbyvaProdlouzeni - navic);
+        }
         tahniZpet();
         if (vyprselCas) return 0;
+        prvni = false;
         if (eval > maxEval) { maxEval = eval; nejlepsi = t; }
         alpha = std::max(alpha, eval);
         if (alpha >= beta) {
             ++statistiky.odriznuti;
             ulozDobryTah(t, hloubka, vzdalenost);
+            if (nastaveniHledani.zapornaHistorie && !brani && !t.promoce) {
+                int postih = std::min(1000, hloubka * hloubka * 16);
+                for (const Tah& drive : tahy) {
+                    if (&drive == &t) break;
+                    if (drive.promoce || drive.enPassant || drive.davaSach || pozice[drive.toY][drive.toX]) continue;
+                    int& h = historieTahu[barva][drive.fromY * 8 + drive.fromX][drive.toY * 8 + drive.toX];
+                    h -= postih + h * postih / 16000;
+                    ++statistiky.postihyHistorie;
+                }
+            }
             break;
         }
     }
@@ -697,7 +792,8 @@ int Sachovnice::negaMax(int hloubka, int alpha, int beta, int barva, int vzdalen
     tabulka->uloz(zaznam);
     return maxEval;
 }
-Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPracovniku, bool pouzijKnihu)
+Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPracovniku, bool pouzijKnihu,
+                             const std::vector<Tah>* povoleneTahy)
 {
     auto zacatek = std::chrono::steady_clock::now();
     statistiky = StatistikyHledani();
@@ -715,31 +811,47 @@ Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPraco
         return zadny;
     }
     std::vector<Tah> tahy = generujTahy(barvicka);
+    if (povoleneTahy) tahy.erase(std::remove_if(tahy.begin(), tahy.end(), [&](const Tah& t) {
+        for (const Tah& p : *povoleneTahy)
+            if (t.fromX == p.fromX && t.fromY == p.fromY && t.toX == p.toX &&
+                t.toY == p.toY && t.promoceTyp == p.promoceTyp) return false;
+        return true;
+    }), tahy.end());
     if (tahy.empty()) {
         Tah zadny = {}; zadny.fromX = -1;
         ulozCas();
         return zadny;
     }
 
-    Tah knihovniTah = {};
-    if (pouzijKnihu && tahZOteviraciKnihy(knihovniTah)) {
-        for (const Tah& t : tahy) {
-            if (t.fromX == knihovniTah.fromX && t.fromY == knihovniTah.fromY &&
-                t.toX == knihovniTah.toX && t.toY == knihovniTah.toY && t.promoceTyp == knihovniTah.promoceTyp) {
-                statistiky.zKnihy = true;
-                ulozCas();
-                return t;
-            }
+    const std::vector<Tah> knihovni = pouzijKnihu ? tahyZOteviraciKnihy() : std::vector<Tah>();
+    auto poradiKnihy = [&](const Tah& t) {
+        for (size_t i = 0; i < knihovni.size(); ++i) {
+            const Tah& k = knihovni[i];
+            if (t.fromX == k.fromX && t.fromY == k.fromY && t.toX == k.toX &&
+                t.toY == k.toY && t.promoceTyp == k.promoceTyp) return i;
         }
-    }
+        return knihovni.size();
+    };
+    for (const Tah& t : tahy)
+        if (poradiKnihy(t) < knihovni.size()) ++statistiky.kandidatiKnihy;
+    // Cela legalni mnozina zustava v hledani: pojmenovany gambit neni dukaz
+    // dobreho tahu. Kniha urcuje pocatecni poradi, nikoli vysledne skore.
+    std::stable_sort(tahy.begin(), tahy.end(), [&](const Tah& a, const Tah& b) {
+        return poradiKnihy(a) < poradiKnihy(b);
+    });
 
     Tah vybrany = tahy[0];
+    statistiky.zKnihy = poradiKnihy(vybrany) < knihovni.size();
     if (doselCas() || maxHloubka <= 0) {
         vyprselCas = doselCas();
         ulozCas();
         return vybrany;
     }
     seradTahy(tahy, 0);
+    std::stable_sort(tahy.begin(), tahy.end(), [&](const Tah& a, const Tah& b) {
+        return poradiKnihy(a) < poradiKnihy(b);
+    });
+    const Uint64 korenOdhady = statistiky.odhadyVymen, korenZaporne = statistiky.zaporneVymeny;
     const unsigned jadra = std::thread::hardware_concurrency();
     const unsigned pocetPracovniku = std::min<unsigned>(tahy.size(),
         maxPracovniku ? maxPracovniku : (jadra > 1 ? jadra - 1 : 1));
@@ -776,6 +888,7 @@ Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPraco
             pracovnici.emplace_back([&, i]() {
                 Sachovnice& lokalni = *pozicePracovniku[i];
                 int posledniHloubka = 0;
+                int minuleSkore = 0;
                 for (;;) {
                     int hloubka;
                     {
@@ -784,18 +897,45 @@ Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPraco
                         if (konec) return;
                         hloubka = zadanaHloubka;
                     }
-                    // Kazdy korenovy tah zustava stejnemu pracovnikovi i jeho tabulce.
-                    int nejlepsiHodnota = -100000;
-                    for (size_t index : poradi) {
-                        if (index % pocetPracovniku != i) continue;
-                        if (lokalni.doselCas()) break;
-                        const Tah& t = tahy[index];
-                        lokalni.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
-                        int hodnota = -lokalni.negaMax(hloubka - 1, -100000, -nejlepsiHodnota, lokalni.barvicka, 1);
-                        lokalni.tahniZpet();
-                        vysledky[index] = Vysledek{hodnota, !lokalni.vyprselCas};
-                        if (lokalni.vyprselCas) break;
-                        nejlepsiHodnota = std::max(nejlepsiHodnota, hodnota);
+                    // Kazdy pracovnik zuzuje okno kolem sveho vlastniho maxima
+                    // z dokoncene hloubky. Selhani se vzdy overi ve stejne hloubce.
+                    int polomer = lokalni.nastaveniHledani.aspirace && hloubka >= 4 &&
+                        std::abs(minuleSkore) < HRANICE_MATU ?
+                        std::max(1, std::min(100000, lokalni.nastaveniHledani.oknoAspirace)) : 100000;
+                    for (;;) {
+                        int dolni = polomer == 100000 ? -100000 : std::max(-100000, minuleSkore - polomer);
+                        int horni = polomer == 100000 ? 100000 : std::min(100000, minuleSkore + polomer);
+                        if (polomer < 100000) ++lokalni.statistiky.aspiracniPokusy;
+                        for (size_t index : poradi)
+                            if (index % pocetPracovniku == i) vysledky[index] = Vysledek{0, false};
+                        int nejlepsiHodnota = -100000;
+                        int alpha = dolni;
+                        for (size_t index : poradi) {
+                            if (index % pocetPracovniku != i) continue;
+                            if (lokalni.doselCas()) { lokalni.vyprselCas = true; break; }
+                            const Tah& t = tahy[index];
+                            lokalni.pohni(t.fromY, t.fromX, t.toY, t.toX, t.promoceTyp);
+                            int hodnota = -lokalni.negaMax(hloubka - 1, -horni, -alpha, lokalni.barvicka, 1);
+                            lokalni.tahniZpet();
+                            vysledky[index] = Vysledek{hodnota, !lokalni.vyprselCas};
+                            if (lokalni.vyprselCas) break;
+                            nejlepsiHodnota = std::max(nejlepsiHodnota, hodnota);
+                            alpha = std::max(alpha, hodnota);
+                            if (alpha >= horni) break;
+                        }
+                        if (lokalni.vyprselCas) {
+                            // Ani uplny fail-low pruchod neni dokoncena iterace.
+                            for (size_t index : poradi)
+                                if (index % pocetPracovniku == i) vysledky[index].hotovy = false;
+                            break;
+                        }
+                        if (nejlepsiHodnota > dolni && nejlepsiHodnota < horni) {
+                            minuleSkore = nejlepsiHodnota;
+                            break;
+                        }
+                        if (nejlepsiHodnota <= dolni) ++lokalni.statistiky.aspiraceDolni;
+                        else ++lokalni.statistiky.aspiraceHorni;
+                        polomer = std::min(100000, polomer * 4);
                     }
                     {
                         std::lock_guard<std::mutex> zamek(zamyk);
@@ -829,15 +969,33 @@ Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPraco
             vybrany = tahy[nejlepsi];
             vybrany.hodnota = vysledky[nejlepsi].hodnota;
             statistiky.hodnota = vybrany.hodnota;
+            statistiky.zKnihy = poradiKnihy(vybrany) < knihovni.size();
             statistiky.dokoncenaHloubka = hloubka;
             statistiky.pocetPozic = statistiky.zasahyTabulky = 0;
             statistiky.prodlouzeni = statistiky.ticheSachy = statistiky.odriznuti = 0;
+            statistiky.pvsPokusy = statistiky.pvsOpakovani = statistiky.qJenBrani = 0;
+            statistiky.odhadyVymen = korenOdhady;
+            statistiky.zaporneVymeny = korenZaporne;
+            statistiky.aspiracniPokusy = statistiky.aspiraceDolni = statistiky.aspiraceHorni = statistiky.odriznutiMatem = statistiky.postihyHistorie = 0;
+            statistiky.zasahyProtitahu = statistiky.vynechaneEvaluace = 0;
             for (const auto& lokalni : pozicePracovniku) {
                 statistiky.pocetPozic += lokalni->statistiky.pocetPozic;
                 statistiky.zasahyTabulky += lokalni->statistiky.zasahyTabulky;
                 statistiky.prodlouzeni += lokalni->statistiky.prodlouzeni;
                 statistiky.ticheSachy += lokalni->statistiky.ticheSachy;
                 statistiky.odriznuti += lokalni->statistiky.odriznuti;
+                statistiky.pvsPokusy += lokalni->statistiky.pvsPokusy;
+                statistiky.pvsOpakovani += lokalni->statistiky.pvsOpakovani;
+                statistiky.qJenBrani += lokalni->statistiky.qJenBrani;
+                statistiky.odhadyVymen += lokalni->statistiky.odhadyVymen;
+                statistiky.zaporneVymeny += lokalni->statistiky.zaporneVymeny;
+                statistiky.aspiracniPokusy += lokalni->statistiky.aspiracniPokusy;
+                statistiky.aspiraceDolni += lokalni->statistiky.aspiraceDolni;
+                statistiky.aspiraceHorni += lokalni->statistiky.aspiraceHorni;
+                statistiky.odriznutiMatem += lokalni->statistiky.odriznutiMatem;
+                statistiky.postihyHistorie += lokalni->statistiky.postihyHistorie;
+                statistiky.zasahyProtitahu += lokalni->statistiky.zasahyProtitahu;
+                statistiky.vynechaneEvaluace += lokalni->statistiky.vynechaneEvaluace;
             }
             ulozCas();
             prubehHledani.push_back(statistiky);
@@ -854,12 +1012,29 @@ Tah Sachovnice::najdiTahRobota(int casNaTahMs, int maxHloubka, unsigned maxPraco
     ukonciPracovniky();
     statistiky.pocetPozic = statistiky.zasahyTabulky = 0;
     statistiky.prodlouzeni = statistiky.ticheSachy = statistiky.odriznuti = 0;
+    statistiky.pvsPokusy = statistiky.pvsOpakovani = statistiky.qJenBrani = 0;
+    statistiky.odhadyVymen = korenOdhady;
+    statistiky.zaporneVymeny = korenZaporne;
+    statistiky.aspiracniPokusy = statistiky.aspiraceDolni = statistiky.aspiraceHorni = statistiky.odriznutiMatem = statistiky.postihyHistorie = 0;
+    statistiky.zasahyProtitahu = statistiky.vynechaneEvaluace = 0;
     for (const auto& lokalni : pozicePracovniku) {
         statistiky.pocetPozic += lokalni->statistiky.pocetPozic;
         statistiky.zasahyTabulky += lokalni->statistiky.zasahyTabulky;
         statistiky.prodlouzeni += lokalni->statistiky.prodlouzeni;
         statistiky.ticheSachy += lokalni->statistiky.ticheSachy;
         statistiky.odriznuti += lokalni->statistiky.odriznuti;
+        statistiky.pvsPokusy += lokalni->statistiky.pvsPokusy;
+        statistiky.pvsOpakovani += lokalni->statistiky.pvsOpakovani;
+        statistiky.qJenBrani += lokalni->statistiky.qJenBrani;
+        statistiky.odhadyVymen += lokalni->statistiky.odhadyVymen;
+        statistiky.zaporneVymeny += lokalni->statistiky.zaporneVymeny;
+        statistiky.aspiracniPokusy += lokalni->statistiky.aspiracniPokusy;
+        statistiky.aspiraceDolni += lokalni->statistiky.aspiraceDolni;
+        statistiky.aspiraceHorni += lokalni->statistiky.aspiraceHorni;
+        statistiky.odriznutiMatem += lokalni->statistiky.odriznutiMatem;
+        statistiky.postihyHistorie += lokalni->statistiky.postihyHistorie;
+        statistiky.zasahyProtitahu += lokalni->statistiky.zasahyProtitahu;
+        statistiky.vynechaneEvaluace += lokalni->statistiky.vynechaneEvaluace;
     }
     vyprselCas = doselCas();
     ulozCas();

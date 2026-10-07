@@ -3,6 +3,8 @@
 #include <SDL/SDL.h>
 #include <vector>
 #include <mutex>
+#include <array>
+#include <atomic>
 
 struct Hashtable {
     int hloubka = 0;
@@ -25,7 +27,8 @@ public:
     size_t velikostBajtu() const { return pole.size() * sizeof(Hashtable); }
 private:
     std::vector<Hashtable> pole;
-    std::mutex zamyk;
-    unsigned generace = 1;
+    // Nezavisle kosiky mohou obsluhovat ruzni pracovnici soucasne.
+    std::array<std::mutex, 64> zamky;
+    std::atomic<unsigned> generace{1};
 };
 #endif

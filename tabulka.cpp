@@ -11,8 +11,8 @@ TranspozicniTabulka::TranspozicniTabulka(size_t megabajty)
 
 bool TranspozicniTabulka::najdi(Uint64 klic, Hashtable& zaznam)
 {
-    std::lock_guard<std::mutex> zamek(zamyk);
     size_t index = (klic & (pole.size() / 2 - 1)) * 2;
+    std::lock_guard<std::mutex> zamek(zamky[(index / 2) % zamky.size()]);
     for (size_t i = index; i < index + 2; i++)
         if (pole[i].platny && pole[i].tahHash == klic) {
             zaznam = pole[i];
@@ -23,8 +23,9 @@ bool TranspozicniTabulka::najdi(Uint64 klic, Hashtable& zaznam)
 
 void TranspozicniTabulka::uloz(Hashtable zaznam)
 {
-    std::lock_guard<std::mutex> zamek(zamyk);
     size_t index = (zaznam.tahHash & (pole.size() / 2 - 1)) * 2;
+    std::lock_guard<std::mutex> zamek(zamky[(index / 2) % zamky.size()]);
+    const unsigned aktualniGenerace = generace.load(std::memory_order_relaxed);
     size_t cil = index;
     for (size_t i = index; i < index + 2; i++) {
         if (!pole[i].platny) { cil = i; break; }
@@ -35,25 +36,27 @@ void TranspozicniTabulka::uloz(Hashtable zaznam)
             break;
         }
         int kvalita = pole[i].hloubka + (pole[i].typ == 0 ? 2 : 0) -
-            8 * int(std::min<unsigned>(generace - pole[i].generace, 8));
+            8 * int(std::min<unsigned>(aktualniGenerace - pole[i].generace, 8));
         int nejmensi = pole[cil].hloubka + (pole[cil].typ == 0 ? 2 : 0) -
-            8 * int(std::min<unsigned>(generace - pole[cil].generace, 8));
+            8 * int(std::min<unsigned>(aktualniGenerace - pole[cil].generace, 8));
         if (kvalita < nejmensi) cil = i;
     }
     zaznam.platny = true;
-    zaznam.generace = generace;
+    zaznam.generace = aktualniGenerace;
     pole[cil] = zaznam;
 }
 
 void TranspozicniTabulka::novaGenerace()
 {
-    std::lock_guard<std::mutex> zamek(zamyk);
-    ++generace;
+    generace.fetch_add(1, std::memory_order_relaxed);
 }
 
 void TranspozicniTabulka::vymaz()
 {
-    std::lock_guard<std::mutex> zamek(zamyk);
+    // Pevne poradi zamku: reset nema zavod se ctenim ani zapisem kosiku.
+    std::array<std::unique_lock<std::mutex>, 64> drzene;
+    for (size_t i = 0; i < zamky.size(); ++i)
+        drzene[i] = std::unique_lock<std::mutex>(zamky[i]);
     std::fill(pole.begin(), pole.end(), Hashtable());
-    generace = 1;
+    generace.store(1, std::memory_order_relaxed);
 }

@@ -1,0 +1,114 @@
+{
+  "created_utc": "2026-09-21T06:08:13.917680+00:00",
+  "base_revision": "ac726f4b2aba544c157eae7bfd15a51e008af0cc",
+  "worktree": "uncommitted changes; use source hashes",
+  "compiler": "g++ (GCC) 16.2.1 20260810",
+  "platform": {
+    "system": "Linux",
+    "release": "7.2.6-arch2-1",
+    "machine": "x86_64"
+  },
+  "release_flags": "-g -O2 -std=c++11 -pthread",
+  "commands": {
+    "taktika": [
+      "./build/release/taktika"
+    ],
+    "benchmark-reference": [
+      "./build/release/benchmark",
+      "4",
+      "10000",
+      "1",
+      "3",
+      "nove"
+    ],
+    "benchmark-vymeny": [
+      "./build/release/benchmark",
+      "4",
+      "10000",
+      "1",
+      "3",
+      "vymeny"
+    ],
+    "souboj": [
+      "./build/release/ladeni",
+      "souboj",
+      "50",
+      "240"
+    ]
+  },
+  "seed": 1,
+  "PVS": true,
+  "fast_quiescence": true,
+  "SEE_reference": false,
+  "SEE_candidate": true,
+  "sha256": {
+    "Makefile": "2ade3ec2e4625d71f56ec7355c0a8c7b3b1c4d2fdc27b7fd9657ed40d426e090",
+    "Vez.h": "1f387c57f69506deea10070857006c5832f47bb8954e14423356a1e7b462b6b8",
+    "build/release/benchmark": "81f86fd19245da66267ff7042c25ed7838ce9b4f1ead6b36e71b6248cf7e804d",
+    "build/release/ladeni": "0559739183164b6d80aa5e41d7a5d8bc175c61d53c587955362a88d78f9d562e",
+    "build/release/taktika": "8160b915dc73dfe9473f73060c3704200526f6bee00e806370fccb91450a3bc3",
+    "figurka.cpp": "2906d16eed2061a84dd61f04f2edab7b8d8f710b6644a1889efe6b11c9a4bcc3",
+    "figurka.h": "71529680543062904dd48a556ef5203fb8b8639a0312eba5df0df3cc4df80881",
+    "grafika.cpp": "958c70f599a9638c3bc391f6037a93aaaefcb89fb3217316094cd89042f03645",
+    "grafika.h": "00b95ad776861e89706cab5f129adfddd99821d0656f86457f567ea5027040bb",
+    "kniha.cpp": "63571773d347ea9253ee6c362d75dc6278e5dce0fa03c2be4ff0d74c98836f96",
+    "kral.cpp": "2f4c1d8002823e266093054ae44985ce39df977c1e641f12a6cc09d414625719",
+    "kral.h": "f39a50465415bfaf920d53afd438b0d32b897bb1aedc440ffa80e524fab798bf",
+    "kralovna.cpp": "6fd008357f49bed1dc8fd1caf6c72416f689934bcbac3c4721c766f7d028310e",
+    "kralovna.h": "e95423190a27762432f8d6457579afa452ca2134bf77262a3c8750b3314ea8eb",
+    "kun.cpp": "14324639e81e67eb8c580f41aad6e056a18d31ddf7d0d7fd01a7748332af5990",
+    "kun.h": "e3b99ce99616e516faeb1a28bd791fabfd48eb22bc8b9759ef3ea1b31b8505c3",
+    "main.cpp": "df55958781baac5d687bc9ae4edbab2bfdfae6bd835d2d02b774e5f2b45805b8",
+    "menu.cpp": "9df92c3a944930fcdfab9a099fd023d36a8e07bd508f5bc4bce9f5046bee91af",
+    "menu.h": "adf320b4fc944513da9681b4d23b75b51fad939f314b58825776b7d3d8363fe3",
+    "pesak.cpp": "b8facff5829f7690df17660af342a2a61d8d3e3f6bab6312a7829b170cca78a1",
+    "pesak.h": "d4ec0f8ab7d9a84312d7ce3d7df871ff076732465f238b82200021fcb6b79292",
+    "sachovnice.cpp": "7d38b6aeebd017ba058485aaae05df562e225e51d8aa0f760050c2b87de6d0e5",
+    "sachovnice.h": "83f920eabfe02e5bf37f779614d7e280bda31025efc047645fa37fd38323aa10",
+    "strelec.cpp": "264e293d9ed23f0bec6b1715a6034b41cf109e56a2d10dd4b76ffd8f288d7ed8",
+    "strelec.h": "d5396e9d80488e7bfc7cf087314d80053faaeead0f62be6014d4c55fe71eeb80",
+    "tabulka.cpp": "7ad3bf158eedbe8e7ef70c7a8e47aec73cfc5485760ebcb65a472e2730518ad7",
+    "tabulka.h": "6bcd348767d388f8853e0b92de339bf77a24a7fc6b9edb512003af2a121337d9",
+    "tests/benchmark.cpp": "406e24bac2c463bf94396919ece8fa6275154fffafebdf2e036e664d6660760d",
+    "tests/ladeni.cpp": "718662a61db1623e3e93a30a824580245ef265d1420c85cb0e33873ace55df4f",
+    "tests/pozice.h": "a1cf3c6099b1042fdd3ca2a48f5750ef8bc39499e8846af419919924d8222469",
+    "tests/souboj.h": "aae544dd52d4bd1e5b6da01edde6935752f1b30488f54d39951eaa3a2242ce8d",
+    "tests/soubory.h": "c052c670a674edcaee85bafb0206ed525d32504fceff655f9d5f180486a5ac9f",
+    "tests/taktika.cpp": "b9f966c93308c3cb161217a924b19f218fa8fc0bd749593932a0c56b4253d311",
+    "tests/taktika.txt": "625a72b060eb0d42727d4233b5c4b6641fbf27c364c4f569131cec2568a32860",
+    "tests/test_sachy.cpp": "00b3844f345fe57a61611dd1ae0ccbe4e9341440feef89c5c2627495cfa3af27",
+    "tests/zahajeni.txt": "f56ff5643c8db3c06308bcbbe32350bbb45ee0c1ce58eee0916d06c8b4ea0673",
+    "vez.cpp": "5d6e017043397be8f137cc4da8d01ef7228ed19e0cb25475ec56cbdc82caa0fa",
+    "vymeny.cpp": "ef7578682818bd18002eb403fe8b60a330322cfbbd4a31b4a5082d3481f905c3"
+  },
+  "validation_commands": {
+    "release_tests": [
+      "make",
+      "test-release"
+    ],
+    "sanitizers": [
+      "make",
+      "test",
+      "CFLAGS=-g -O1 -std=c++11 -pthread -fsanitize=address,undefined -fno-omit-frame-pointer",
+      "LFLAGS=-lSDL -lSDL_image -pthread -fsanitize=address,undefined"
+    ],
+    "release_build": [
+      "make",
+      "release"
+    ],
+    "legacy_tuner_smoke": [
+      "./build/release/ladeni",
+      "1",
+      "1",
+      "2",
+      "1"
+    ],
+    "paired_runner_smoke": [
+      "./build/release/ladeni",
+      "souboj",
+      "1",
+      "2"
+    ]
+  },
+  "sanitizers_note": "ASan, UBSan and LeakSanitizer passed outside sandbox; initial sandbox run could not complete LSan under ptrace."
+}

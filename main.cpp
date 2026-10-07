@@ -5,6 +5,12 @@
 #include <stdio.h>
 #include <math.h>
 #include <pthread.h>
+#include <cstring>
+#include <cstdlib>
+
+static const unsigned AI_PRACOVNICI = 0;
+static const int AI_CAS_MS = 8000;
+static const int AI_MAX_HLOUBKA = 32;
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -14,11 +20,48 @@
 #include "sachovnice.h"
 #include "grafika.h"
 #include "menu.h"
+#include "uci.h"
 #include <pthread.h>
 
 
 int main(int argc, char** argv)
 {	
+	unsigned aiPracovnici = AI_PRACOVNICI;
+	bool uci = false;
+	for (int i = 1; i < argc; ++i) {
+		if (!strcmp(argv[i], "--uci")) { uci = true; continue; }
+		if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+			printf("Pouziti: %s [--threads auto|0..256] [--uci]\n"
+				"  --uci: headless sachovy engine pro externi GUI\n"
+				"  0 nebo auto: automaticky pocet pracovniku\n"
+				"  1..256: nejvyse tolik vyhledavacich pracovniku\n"
+				"  Vychozi limit z main.cpp: %u (0 = auto)\n", argv[0], AI_PRACOVNICI);
+			return 0;
+		}
+		const char* hodnota = NULL;
+		if (!strcmp(argv[i], "--threads") && i + 1 < argc) hodnota = argv[++i];
+		else if (!strncmp(argv[i], "--threads=", 10)) hodnota = argv[i] + 10;
+		if (!hodnota) {
+			fprintf(stderr, "Neznamy nebo neuplny parametr: %s (viz --help)\n", argv[i]);
+			return 2;
+		}
+		if (!strcmp(hodnota, "auto")) { aiPracovnici = 0; continue; }
+		unsigned pocet = 0;
+		bool platny = *hodnota != '\0';
+		for (const char* c = hodnota; *c && platny; ++c) {
+			if (*c < '0' || *c > '9') { platny = false; break; }
+			pocet = pocet * 10 + unsigned(*c - '0');
+			if (pocet > 256) platny = false;
+		}
+		if (!platny) {
+			fprintf(stderr, "--threads vyzaduje auto nebo cele cislo 0..256\n");
+			return 2;
+		}
+		aiPracovnici = pocet;
+	}
+	if (uci) return spustUci(aiPracovnici);
+	printf("AI: limit pracovniku %u (0 = auto), cas %d ms, hloubka %d\n",
+		aiPracovnici, AI_CAS_MS, AI_MAX_HLOUBKA);
 	bool fullscreen = false;
 	Obrazovka* obrazovka = Obrazovka::instance();
 	obrazovka->inicializuj(1920, 1080, 0, fullscreen ? SDL_FULLSCREEN : 0);
@@ -62,8 +105,8 @@ int main(int argc, char** argv)
         if (s.barvicka == CERNAF && !aiPremysli && !aiHotovo && !s.jeKonecHry()) {
 			aiPremysli = true;
 			std::shared_ptr<Sachovnice> hledani(new Sachovnice(s, true));
-			aiVlakno = std::thread([&, hledani]() {
-				Tah tah = hledani->najdiTahRobota();
+			aiVlakno = std::thread([&, hledani, aiPracovnici]() {
+				Tah tah = hledani->najdiTahRobota(AI_CAS_MS, AI_MAX_HLOUBKA, aiPracovnici);
 				std::lock_guard<std::mutex> zamyk(aiVysledekMutex);
 				aiVysledek = tah;
 				aiStatistiky = hledani->statistiky;

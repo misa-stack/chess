@@ -16,7 +16,10 @@ DEBUG_ENGINE = $(addprefix build/debug/,$(filter-out main.o,$(OBJECTS)))
 
 all: $(TARGET)
 
-release: program-release
+release: program-release program-uci
+
+program-uci: build/release/tools/uci_main.o $(RELEASE_ENGINE)
+	$(CXX) $^ -o $@ $(LFLAGS)
 
 program-release: $(RELEASE_OBJECTS)
 	$(CXX) $(RELEASE_OBJECTS) -o $@ $(LFLAGS)
@@ -41,6 +44,40 @@ build/release/test_sachy: build/release/tests/test_sachy.o $(RELEASE_ENGINE)
 build/release/ladeni: build/release/tests/ladeni.o $(RELEASE_ENGINE)
 	$(CXX) $^ -o $@ $(LFLAGS)
 
+build/release/taktika: build/release/tests/taktika.o $(RELEASE_ENGINE)
+	$(CXX) $^ -o $@ $(LFLAGS)
+
+build/release/test_openings: build/release/tests/test_openings.o $(RELEASE_ENGINE)
+	$(CXX) $^ -o $@ $(LFLAGS)
+
+test-openings: build/release/test_openings
+	./build/release/test_openings
+
+build/release/test_engine: build/release/tests/test_engine.o $(RELEASE_ENGINE)
+	$(CXX) $^ -o $@ $(LFLAGS)
+
+test-engine: build/release/test_engine
+	./build/release/test_engine
+
+build/release/test_table_threads: build/release/tests/test_table_threads.o build/release/tabulka.o
+	$(CXX) $^ -o $@ $(LFLAGS)
+
+test-threads: build/release/test_table_threads
+	./build/release/test_table_threads
+
+test-cli: program program-release
+	$(PYTHON) tests/test_cli.py ./program ./program-release
+
+test-uci: program-uci program-release
+	$(PYTHON) tests/test_uci.py ./program-uci ./program-release
+
+PYTHON ?= python3
+openings-check:
+	$(PYTHON) tools/import_openings.py --check
+
+taktika: build/release/taktika
+	./build/release/taktika $(TAKTIKA_ARGS)
+
 ladeni: build/release/ladeni
 	./build/release/ladeni $(LADENI_ARGS)
 
@@ -61,9 +98,13 @@ $(TARGET): $(OBJECTS)
 
 -include $(DEPENDS) $(RELEASE_OBJECTS:.o=.d) $(DEBUG_ENGINE:.o=.d)
 -include build/release/tests/benchmark.d build/debug/tests/benchmark.d build/release/tests/test_sachy.d
--include build/release/tests/ladeni.d
+-include build/release/tests/ladeni.d build/release/tests/taktika.d
+-include build/release/tests/test_openings.d
+-include build/release/tests/test_engine.d
+-include build/release/tests/test_table_threads.d
+-include build/release/tools/uci_main.d
 
-.PHONY: all release test test-release benchmark benchmark-debug ladeni
+.PHONY: all release test test-release test-openings test-engine test-threads test-cli test-uci openings-check benchmark benchmark-debug ladeni taktika
 test:
 	@adresar=$$(mktemp -d /tmp/sachy-test.XXXXXX) || exit 1; \
 	trap 'rm -f "$$adresar/test_sachy"; rmdir "$$adresar"' EXIT; \

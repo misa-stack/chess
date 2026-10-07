@@ -1,0 +1,4 @@
+nazev,opakovani,hloubka,pocetPozic,casMs,poziceZaSekundu,zasahyTabulky,pracovnici,hodnota,tah,prodlouzeni,ticheSachy,odriznuti,rezim,pvsPokusy,pvsOpakovani,qJenBrani,odhadyVymen,zaporneVymeny,aspirace,failLow,failHigh,mezeMatu,postihy,protitahy,vynechaneEvaluace
+zahajeni,1,4,4691,130.934,35827,175,4,0,g1f3,42,61,636,predchozi,1233,36,588,0,0,4,0,0,0,193,0,0
+stredniHra,1,4,56524,1655.904,34135,534,4,0,b1c3,1224,610,2193,predchozi,3290,86,32349,0,0,4,0,0,0,270,0,0
+koncovka,1,4,1158,6.594,175625,75,4,150,d5d6,56,37,178,predchozi,313,31,179,0,0,4,0,0,0,29,0,0
