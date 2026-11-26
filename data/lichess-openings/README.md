@@ -10,3 +10,12 @@ All 3,815 rows are included; no opening-quality filter is applied.
 validated adjacent move-order swaps. See ../../OTEVRENI.md for the
 lookup rules, tests and regeneration commands. Regular builds and
 gameplay do not require Python or network access.
+
+<!-- README mascot -->
+<p align="center">
+  <a href="https://commons.wikimedia.org/wiki/File:Cute-girl.svg">
+    <img src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Cute-girl.svg/500px-Cute-girl.svg.png" alt="Anime girl with a tablet" width="220">
+  </a>
+  <br>
+  <sub>Art by <a href="https://commons.wikimedia.org/wiki/File:Cute-girl.svg">bogdan</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></sub>
+</p>
